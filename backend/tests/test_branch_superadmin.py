@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from pydantic import SecretStr
 from sqlalchemy import select
 
+from app.api.routes import admin as admin_routes
 from app.api.routes import superadmin as superadmin_routes
 from app.api.routes.media import upload_media
 from app.api.routes.realtime import authorize_channel, counter_user_is_authorized
@@ -150,6 +151,60 @@ async def test_branch_admin_cannot_read_or_modify_another_branch(client, clean_d
     assert display.status_code == 200
     assert display.json()["branch"]["code"] == "CAB2"
     assert [item["ticket_code"] for item in display.json()["next"]] == [second_ticket.ticket_code]
+
+
+@pytest.mark.asyncio
+async def test_superadmin_counter_branch_id_scope_and_branch_admin_access(client, clean_db) -> None:
+    superadmin = await create_superadmin()
+    use_user(superadmin)
+    branch = await create_second_branch(client)
+
+    counters = await client.get("/api/admin/counters", params={"branch_id": branch["id"]})
+    assert counters.status_code == 200
+    assert counters.json()
+    assert all(counter["branch_id"] == branch["id"] for counter in counters.json())
+
+    created = await client.post(
+        "/api/admin/counters",
+        params={"branch_id": branch["id"]},
+        json={"name": "Counter Cabang Dua"},
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["branch_id"] == branch["id"]
+
+    use_user(clean_db.admin)
+    denied = await client.get("/api/admin/counters", params={"branch_id": branch["id"]})
+    assert denied.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_monitor_cs_counter_source_disables_local_crud(client, clean_db, monkeypatch) -> None:
+    use_user(await create_superadmin())
+    monkeypatch.setattr(admin_routes, "get_settings", lambda: SimpleNamespace(monitor_cs_enabled=True))
+    branch_id = str(clean_db.branch.id)
+    counter_id = str(clean_db.counter_a.id)
+
+    source = await client.get("/api/admin/counters/source", params={"branch_id": branch_id})
+    assert source.status_code == 200
+    assert source.json() == {"source": "monitor_cs"}
+
+    created = await client.post(
+        "/api/admin/counters",
+        params={"branch_id": branch_id},
+        json={"name": "Counter Lokal"},
+    )
+    assert created.status_code == 409
+    updated = await client.patch(
+        f"/api/admin/counters/{counter_id}",
+        params={"branch_id": branch_id},
+        json={"name": "Counter Diubah"},
+    )
+    assert updated.status_code == 409
+    deleted = await client.delete(
+        f"/api/admin/counters/{counter_id}",
+        params={"branch_id": branch_id},
+    )
+    assert deleted.status_code == 409
 
 
 @pytest.mark.asyncio

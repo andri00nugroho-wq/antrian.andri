@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from ...config import get_settings
 from ...database import get_db
 from ...models import (
     Counter,
@@ -215,6 +216,19 @@ async def list_counters(scope: BranchScope = Depends(get_branch_scope), db: Asyn
     return result.scalars().all()
 
 
+@router.get("/counters/source")
+async def counter_source(_scope: BranchScope = Depends(get_branch_scope)):
+    return {"source": "monitor_cs" if get_settings().monitor_cs_enabled else "local"}
+
+
+def ensure_counter_is_locally_managed() -> None:
+    if get_settings().monitor_cs_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Counter dikelola melalui Monitor-CS; perubahan lokal tidak diizinkan.",
+        )
+
+
 @router.post("/counters", response_model=CounterRead, status_code=status.HTTP_201_CREATED)
 async def create_counter(
     payload: CounterCreate,
@@ -223,6 +237,7 @@ async def create_counter(
 ):
     if scope.user.role != UserRole.SUPERADMIN:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Akun cabang tidak dapat menambah counter")
+    ensure_counter_is_locally_managed()
     if payload.service_id:
         service = await db.scalar(
             select(Service).where(Service.id == payload.service_id, Service.branch_id == scope.branch.id)
@@ -256,6 +271,7 @@ async def update_counter(
 ):
     if scope.user.role != UserRole.SUPERADMIN:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Akun cabang tidak dapat mengubah counter")
+    ensure_counter_is_locally_managed()
     counter = await db.scalar(select(Counter).where(Counter.id == counter_id, Counter.branch_id == scope.branch.id))
     if not counter:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Counter tidak ditemukan")
@@ -291,6 +307,7 @@ async def delete_counter(
 ):
     if scope.user.role != UserRole.SUPERADMIN:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Akun cabang tidak dapat menghapus counter")
+    ensure_counter_is_locally_managed()
     counter = await db.scalar(select(Counter).where(Counter.id == counter_id, Counter.branch_id == scope.branch.id))
     if not counter:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Counter tidak ditemukan")

@@ -66,6 +66,8 @@ function counterDraft(counter?: Counter | null): CounterDraft {
 export function CountersSection({ currentUser, branchId }: { currentUser: User; branchId?: Id }) {
   const isSuperadmin = currentUser.role === "superadmin";
   const resource = useRemoteData<Counter[]>(() => api.adminCounters(branchId), [branchId]);
+  const counterSource = useRemoteData(() => api.adminCounterSource(branchId), [branchId]);
+  const canManageCounters = isSuperadmin && counterSource.data?.source === "local";
   const services = useRemoteData<Service[]>(() => api.adminServices(branchId), [branchId]);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Counter | null>(null);
@@ -102,13 +104,15 @@ export function CountersSection({ currentUser, branchId }: { currentUser: User; 
         title="Counter"
         description={
           isSuperadmin
-            ? "Kelola counter dan tentukan layanan yang ditangani oleh masing-masing counter."
+            ? counterSource.data?.source === "monitor_cs"
+              ? "Counter dikelola melalui Monitor-CS dan disinkronkan otomatis."
+              : "Kelola counter dan tentukan layanan yang ditangani oleh masing-masing counter."
             : "Daftar counter aktif yang tersedia pada cabang ini."
         }
         actions={
           <>
             <RefreshButton loading={resource.refreshing} onClick={() => void resource.reload(true)} />
-            {isSuperadmin ? (
+            {canManageCounters ? (
               <Button type="button" icon="plus" onClick={() => { setEditing(null); setFormOpen(true); }}>
                 Tambah counter
               </Button>
@@ -117,6 +121,16 @@ export function CountersSection({ currentUser, branchId }: { currentUser: User; 
         }
       />
       {notice ? <NoticeAlert notice={notice} onDismiss={() => setNotice(null)} /> : null}
+      {counterSource.error ? (
+        <Alert tone="danger" className="mb-4">
+          Sumber counter tidak dapat diperiksa. Pengelolaan counter dinonaktifkan sampai status Monitor-CS berhasil dimuat.
+        </Alert>
+      ) : null}
+      {isSuperadmin && counterSource.data?.source === "monitor_cs" ? (
+        <Alert className="mb-4">
+          Tambah, ubah, dan hapus counter dilakukan di Monitor-CS. Perubahan akan muncul setelah sinkronisasi.
+        </Alert>
+      ) : null}
       {services.error ? <Alert tone="danger" className="mb-4">Daftar layanan belum dapat dimuat. Pilihan layanan pada formulir mungkin kosong.</Alert> : null}
       <Card className="overflow-hidden">
         {resource.loading ? <LoadingState label="Memuat counter..." /> : resource.error && !resource.data ? <div className="p-6"><ErrorState error={resource.error} onRetry={() => void resource.reload()} /></div> : visibleCounters ? (
@@ -127,13 +141,13 @@ export function CountersSection({ currentUser, branchId }: { currentUser: User; 
                 <div className="hidden overflow-x-auto md:block">
                   <table className="w-full min-w-[700px] border-collapse">
                     <caption className="sr-only">Daftar counter</caption>
-                    <thead className="bg-slate-50"><tr>{(isSuperadmin ? ["Nama counter", "Layanan", "Status", "Aksi"] : ["Nama counter", "Layanan", "Status"]).map((label) => <th key={label} scope="col" className={TABLE_HEAD}>{label}</th>)}</tr></thead>
+                    <thead className="bg-slate-50"><tr>{(canManageCounters ? ["Nama counter", "Layanan", "Status", "Aksi"] : ["Nama counter", "Layanan", "Status"]).map((label) => <th key={label} scope="col" className={TABLE_HEAD}>{label}</th>)}</tr></thead>
                     <tbody className="divide-y divide-line">{visibleCounters.map((counter) => (
                       <tr key={counter.id} className="hover:bg-slate-50/70">
                         <td className={cx(TABLE_CELL, "font-extrabold")}><span className="mr-2 inline-flex h-8 w-8 items-center justify-center rounded-lg bg-brand-soft text-brand"><Icon name="desktop" /></span>{counter.name}</td>
                         <td className={TABLE_CELL}>{counter.service ? <><p className="font-bold">{counter.service.name}</p><p className="text-xs text-muted">{counter.service.code}</p></> : <span className="text-muted">Tanpa layanan</span>}</td>
                         <td className={TABLE_CELL}><ActiveBadge active={counter.active} /></td>
-                        {isSuperadmin ? <td className={TABLE_CELL}><div className="flex gap-2"><Button type="button" variant="outline" size="sm" icon="edit" onClick={() => { setEditing(counter); setFormOpen(true); }}>Ubah</Button><Button type="button" variant="ghost" size="sm" icon="trash" onClick={() => setDeleting(counter)} className="text-red-600 hover:bg-red-50">Hapus</Button></div></td> : null}
+                        {canManageCounters ? <td className={TABLE_CELL}><div className="flex gap-2"><Button type="button" variant="outline" size="sm" icon="edit" onClick={() => { setEditing(counter); setFormOpen(true); }}>Ubah</Button><Button type="button" variant="ghost" size="sm" icon="trash" onClick={() => setDeleting(counter)} className="text-red-600 hover:bg-red-50">Hapus</Button></div></td> : null}
                       </tr>
                     ))}</tbody>
                   </table>
@@ -141,16 +155,16 @@ export function CountersSection({ currentUser, branchId }: { currentUser: User; 
                 <div className="divide-y divide-line md:hidden">{visibleCounters.map((counter) => (
                   <article key={counter.id} className="space-y-4 p-5">
                     <div className="flex items-start justify-between gap-3"><div><h3 className="font-black">{counter.name}</h3><p className="mt-1 text-xs text-muted">{counter.service?.name ?? "Tanpa layanan"}</p></div><ActiveBadge active={counter.active} /></div>
-                    {isSuperadmin ? <div className="grid grid-cols-2 gap-2"><Button type="button" variant="outline" size="sm" icon="edit" onClick={() => { setEditing(counter); setFormOpen(true); }}>Ubah</Button><Button type="button" variant="ghost" size="sm" icon="trash" onClick={() => setDeleting(counter)} className="text-red-600 hover:bg-red-50">Hapus</Button></div> : null}
+                    {canManageCounters ? <div className="grid grid-cols-2 gap-2"><Button type="button" variant="outline" size="sm" icon="edit" onClick={() => { setEditing(counter); setFormOpen(true); }}>Ubah</Button><Button type="button" variant="ghost" size="sm" icon="trash" onClick={() => setDeleting(counter)} className="text-red-600 hover:bg-red-50">Hapus</Button></div> : null}
                   </article>
                 ))}</div>
               </>
-            ) : <EmptyState icon="desktop" title="Belum ada counter aktif" description={isSuperadmin ? "Tambahkan counter untuk mulai melayani antrian." : "Belum ada counter aktif pada cabang ini."} action={isSuperadmin ? <Button type="button" icon="plus" onClick={() => { setEditing(null); setFormOpen(true); }}>Tambah counter</Button> : undefined} />}
+            ) : <EmptyState icon="desktop" title="Belum ada counter aktif" description={canManageCounters ? "Tambahkan counter untuk mulai melayani antrian." : "Belum ada counter aktif pada cabang ini."} action={canManageCounters ? <Button type="button" icon="plus" onClick={() => { setEditing(null); setFormOpen(true); }}>Tambah counter</Button> : undefined} />}
           </>
         ) : null}
       </Card>
-      {isSuperadmin && formOpen ? <CounterFormModal key={`${branchId ?? "self"}-${editing?.id ?? "new"}`} counter={editing} branchId={branchId} services={services.data ?? []} onClose={() => setFormOpen(false)} onSaved={(message) => { setFormOpen(false); setNotice({ tone: "success", message }); void resource.reload(true); }} /> : null}
-      {isSuperadmin ? <ConfirmDialog open={Boolean(deleting)} onClose={() => { if (!deleteLoading) setDeleting(null); }} onConfirm={() => void remove()} title={`Hapus ${deleting?.name ?? "counter"}?`} description="Counter yang masih memiliki riwayat tiket atau penugasan staf tidak dapat dihapus. Nonaktifkan counter sebagai alternatif." loading={deleteLoading} /> : null}
+      {canManageCounters && formOpen ? <CounterFormModal key={`${branchId ?? "self"}-${editing?.id ?? "new"}`} counter={editing} branchId={branchId} services={services.data ?? []} onClose={() => setFormOpen(false)} onSaved={(message) => { setFormOpen(false); setNotice({ tone: "success", message }); void resource.reload(true); }} /> : null}
+      {canManageCounters ? <ConfirmDialog open={Boolean(deleting)} onClose={() => { if (!deleteLoading) setDeleting(null); }} onConfirm={() => void remove()} title={`Hapus ${deleting?.name ?? "counter"}?`} description="Counter yang masih memiliki riwayat tiket atau penugasan staf tidak dapat dihapus. Nonaktifkan counter sebagai alternatif." loading={deleteLoading} /> : null}
     </div>
   );
 }

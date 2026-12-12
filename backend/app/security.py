@@ -123,15 +123,27 @@ class BranchScope:
 
 async def get_branch_scope(
     branch_code: str | None = Query(default=None, alias="branch"),
+    branch_id: uuid.UUID | None = Query(default=None),
     user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> BranchScope:
     if user.role == UserRole.SUPERADMIN:
-        branch = await get_branch(db, branch_code or DEFAULT_BRANCH_CODE)
+        branch = (
+            await get_branch_by_id(db, branch_id)
+            if branch_id
+            else await get_branch(db, branch_code or DEFAULT_BRANCH_CODE)
+        )
+        if branch_code and branch.code != branch_code.strip().upper():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Parameter branch dan branch_id menunjuk cabang berbeda",
+            )
     else:
         if not user.branch_id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin belum ditugaskan ke cabang")
         branch = await get_branch_by_id(db, user.branch_id)
+        if branch_id and branch_id != user.branch_id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Akses cabang lain ditolak")
         if branch_code and branch_code.strip().upper() != branch.code:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Akses cabang lain ditolak")
     if not branch.active:

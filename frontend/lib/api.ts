@@ -333,6 +333,10 @@ export const api = {
       request<Counter[]>(`/api/admin/counters${query}`),
     );
   },
+  adminCounterSource: (branchId?: Id) => {
+    const query = branchId ? `?branch_id=${encodeURIComponent(String(branchId))}` : "";
+    return request<{ source: "local" | "monitor_cs" }>(`/api/admin/counters/source${query}`);
+  },
   createCounter: (body: Omit<Counter, "id" | "branch_id" | "service">, branchId?: Id) => {
     const query = branchId ? `?branch_id=${encodeURIComponent(String(branchId))}` : "";
     invalidateReadCache("admin:counters");
