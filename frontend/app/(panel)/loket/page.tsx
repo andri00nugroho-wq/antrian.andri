@@ -117,6 +117,7 @@ function CounterPanel({ session, onLogout }: { session: User; onLogout: () => vo
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [apiConnectionStatus, setApiConnectionStatus] = useState<"connecting" | "connected" | "offline">("connecting");
   const [actionLoading, setActionLoading] = useState<PanelAction | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -158,9 +159,11 @@ function CounterPanel({ session, onLogout }: { session: User; onLogout: () => vo
     try {
       const result = await api.counterMine(session.role === "admin" && counterId ? counterId : undefined, serviceFilter || undefined, !serviceFilter);
       setDashboard(result);
+      setApiConnectionStatus("connected");
       if (session.role === "admin") setCounterId(String(result.counter.id));
     } catch (loadError) {
       setError(loadError);
+      setApiConnectionStatus("offline");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -180,6 +183,14 @@ function CounterPanel({ session, onLogout }: { session: User; onLogout: () => vo
       fallback: () => loadDashboard(true),
     },
   );
+  const connectionStatus =
+    socketStatus === "connected"
+      ? "realtime"
+      : apiConnectionStatus === "connected"
+        ? "polling"
+        : apiConnectionStatus === "offline"
+          ? "offline"
+          : "connecting";
 
   const runAction = async (action: PanelAction, ticketId?: Ticket["id"], body?: Record<string, unknown>) => {
     if (!dashboard || action === "pause") return;
@@ -273,14 +284,20 @@ function CounterPanel({ session, onLogout }: { session: User; onLogout: () => vo
           <div className="flex items-center gap-3 sm:gap-4">
             <span className={cx(
               "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium",
-              socketStatus === "connected"
+              connectionStatus === "realtime"
                 ? "border-[#bbf7d0] bg-[#f0fdf4] text-[#166534]"
-                : socketStatus === "reconnecting" || socketStatus === "connecting"
+                : connectionStatus === "polling" || connectionStatus === "connecting"
                   ? "border-amber-200 bg-amber-50 text-amber-800"
                   : "border-line bg-white text-muted",
             )}>
-              <span className={cx("h-2 w-2 rounded-full", socketStatus === "connected" ? "bg-[#16a34a]" : socketStatus === "reconnecting" || socketStatus === "connecting" ? "bg-amber-500" : "bg-slate-400")} />
-              {socketStatus === "connected" ? "Online" : socketStatus === "reconnecting" || socketStatus === "connecting" ? "Menghubungkan" : "Offline"}
+              <span className={cx("h-2 w-2 rounded-full", connectionStatus === "realtime" ? "bg-[#16a34a]" : connectionStatus === "polling" || connectionStatus === "connecting" ? "bg-amber-500" : "bg-slate-400")} />
+              {connectionStatus === "realtime"
+                ? "Terhubung"
+                : connectionStatus === "polling"
+                  ? "Terhubung (Polling)"
+                  : connectionStatus === "connecting"
+                    ? "Menghubungkan"
+                    : "Offline"}
             </span>
             <span aria-hidden="true" className="hidden h-6 w-px bg-line sm:block" />
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-brand/25 bg-transparent text-brand">

@@ -44,8 +44,10 @@ function TvContent({ branchCode }: { branchCode: string }) {
   const previousCalls = useRef<Set<string>>(new Set());
   const mutedRef = useRef(false);
   const serverOffset = useRef(0);
-  const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const callAudioRef = useRef<HTMLAudioElement | null>(null);
+  const speechQueueRef = useRef<CalledTicket[]>([]);
+  const isSpeakingRef = useRef(false);
   const videoElRef = useRef<HTMLVideoElement>(null);
 
   const loadDisplay = useCallback(async (background = false) => {
@@ -68,6 +70,10 @@ function TvContent({ branchCode }: { branchCode: string }) {
     previousCalls.current.clear();
     if (callFlashTimer.current) window.clearTimeout(callFlashTimer.current);
     if (speakTimer.current) window.clearTimeout(speakTimer.current);
+    speechQueueRef.current = [];
+    isSpeakingRef.current = false;
+    callAudioRef.current?.pause();
+    callAudioRef.current = null;
     setCallFlash(null);
     setIsSpeaking(false);
     setAnnouncement("");
@@ -79,9 +85,6 @@ function TvContent({ branchCode }: { branchCode: string }) {
     window.localStorage.removeItem("antrian_tv_muted");
     mutedRef.current = false;
     setMuted(false);
-    const loadVoices = () => { voicesRef.current = window.speechSynthesis?.getVoices() ?? []; };
-    loadVoices();
-    window.speechSynthesis?.addEventListener("voiceschanged", loadVoices);
 
     const unlockAudio = () => {
       try {
@@ -89,9 +92,6 @@ function TvContent({ branchCode }: { branchCode: string }) {
         if (AudioCtx) {
           if (!audioCtxRef.current) audioCtxRef.current = new AudioCtx();
           if (audioCtxRef.current.state === "suspended") void audioCtxRef.current.resume();
-        }
-        if ("speechSynthesis" in window && window.speechSynthesis.paused) {
-          window.speechSynthesis.resume();
         }
       } catch {
         // Ignore autoplay unlock errors until user interaction.
@@ -108,9 +108,11 @@ function TvContent({ branchCode }: { branchCode: string }) {
       window.removeEventListener("pointerdown", unlockAudio);
       window.removeEventListener("touchstart", unlockAudio);
       window.removeEventListener("keydown", unlockAudio);
-      window.speechSynthesis?.removeEventListener("voiceschanged", loadVoices);
       if (speakTimer.current) window.clearTimeout(speakTimer.current);
-      window.speechSynthesis?.cancel();
+      speechQueueRef.current = [];
+      isSpeakingRef.current = false;
+      callAudioRef.current?.pause();
+      callAudioRef.current = null;
     };
   }, [loadDisplay]);
 
@@ -130,42 +132,35 @@ function TvContent({ branchCode }: { branchCode: string }) {
   );
 
   const playCallChime = useCallback(async () => {
-    try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      if (!audioCtxRef.current) audioCtxRef.current = new AudioCtx();
-      const ctx = audioCtxRef.current;
-      if (ctx.state === "suspended") {
-        await ctx.resume();
-      }
-      if (ctx.state !== "running") {
-        return;
-      }
-      const nowTime = ctx.currentTime;
-      const notes = [
-        { freq: 587.33, start: 0, duration: 0.22 },
-        { freq: 880, start: 0.18, duration: 0.36 },
-      ];
-      notes.forEach(({ freq, start, duration }) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(freq, nowTime + start);
-        gain.gain.setValueAtTime(0.001, nowTime + start);
-        gain.gain.exponentialRampToValueAtTime(0.18, nowTime + start + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.001, nowTime + start + duration);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(nowTime + start);
-        osc.stop(nowTime + start + duration + 0.02);
-      });
-    } catch {
-      // Fall back to SpeechSynthesis directly if Web Audio is unavailable.
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!audioCtxRef.current) audioCtxRef.current = new AudioCtx();
+    const ctx = audioCtxRef.current;
+    if (ctx.state === "suspended") {
+      await ctx.resume();
     }
+    if (ctx.state !== "running") {
+      return;
+    }
+    const nowTime = ctx.currentTime;
+    const notes = [
+      { freq: 587.33, start: 0, duration: 0.22 },
+      { freq: 880, start: 0.18, duration: 0.36 },
+    ];
+    notes.forEach(({ freq, start, duration }) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, nowTime + start);
+      gain.gain.setValueAtTime(0.001, nowTime + start);
+      gain.gain.exponentialRampToValueAtTime(0.18, nowTime + start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, nowTime + start + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(nowTime + start);
+      osc.stop(nowTime + start + duration + 0.02);
+    });
   }, []);
-
-  const speechQueueRef = useRef<CalledTicket[]>([]);
-  const isSpeakingRef = useRef(false);
 
   const playNextQueuedCall = useCallback(() => {
     if (mutedRef.current || isSpeakingRef.current) return;
@@ -174,19 +169,11 @@ function TvContent({ branchCode }: { branchCode: string }) {
       setIsSpeaking(false);
       return;
     }
-    if (!("speechSynthesis" in window)) {
-      setSpeechError("Browser ini tidak mendukung pengumuman suara.");
-      speechQueueRef.current = [];
-      isSpeakingRef.current = false;
-      setIsSpeaking(false);
-      return;
-    }
     isSpeakingRef.current = true;
     setIsSpeaking(true);
-    void playCallChime();
+    setSpeechError(null);
+    void playCallChime().catch(() => setSpeechError("Nada panggilan awal tidak dapat diputar."));
 
-    const voices = voicesRef.current.length ? voicesRef.current : window.speechSynthesis.getVoices();
-    const voice = voices.find((item) => item.lang.toLowerCase() === "id-id") ?? voices.find((item) => item.lang.toLowerCase().startsWith("id"));
     const spokenCode = nextCall.ticket_code
       .replace(/-/g, " ")
       .split("")
@@ -203,24 +190,26 @@ function TvContent({ branchCode }: { branchCode: string }) {
         setIsSpeaking(false);
         return;
       }
-      window.speechSynthesis.resume();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = "id-ID";
-      utterance.rate = 0.92;
-      utterance.pitch = 1;
-      if (voice) utterance.voice = voice;
+      const audio = new Audio(api.displayTtsUrl(text));
+      audio.preload = "auto";
+      callAudioRef.current = audio;
+      let finished = false;
       const finishCurrent = () => {
+        if (finished) return;
+        finished = true;
+        if (callAudioRef.current === audio) callAudioRef.current = null;
         isSpeakingRef.current = false;
+        setIsSpeaking(false);
         playNextQueuedCall();
       };
-      utterance.onerror = (event) => {
-        if (event.error !== "not-allowed" && event.error !== "canceled" && event.error !== "interrupted") {
-          setSpeechError("Pengumuman suara tidak dapat diputar oleh browser.");
-        }
+      const failPlayback = () => {
+        if (finished) return;
+        setSpeechError("Audio panggilan tidak dapat diputar. Periksa koneksi ke server.");
         finishCurrent();
       };
-      utterance.onend = finishCurrent;
-      window.speechSynthesis.speak(utterance);
+      audio.addEventListener("ended", finishCurrent, { once: true });
+      audio.addEventListener("error", failPlayback, { once: true });
+      void audio.play().catch(failPlayback);
     }, 350);
   }, [playCallChime]);
 

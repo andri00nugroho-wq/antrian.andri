@@ -278,6 +278,7 @@ export const api = {
   surveyTicket: (token: string, rating: number, comment?: string) =>
     post<Ticket>(`/api/tickets/${encodeURIComponent(token)}/survey`, { rating, comment: comment || undefined }),
   display: (branch?: string) => request<DisplayData>(`/api/display${queryString({ branch })}`),
+  displayTtsUrl: (text: string) => `${API_BASE}/api/display/tts${queryString({ text })}`,
   lmReiPrices: (refresh = false) =>
     request<import("./types").LmReiPriceList>(`/api/prices/lm-rei${queryString({ refresh: refresh ? "true" : undefined })}`),
   prices: (branch?: string, allRegions?: boolean) => {
