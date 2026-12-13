@@ -53,6 +53,9 @@ class Settings(BaseSettings):
     )
     rei_branch_api_url: str = "https://rei-api.rajaemas.dev/api/branches.php"
     rei_branch_api_key: SecretStr = SecretStr("")
+    employee_api_url: str = ""
+    employee_api_key: SecretStr = SecretStr("")
+    employee_hmac_secret: SecretStr = SecretStr("")
     crm_api_enabled: bool = True
     crm_api_base_url: str = Field(
         default="",

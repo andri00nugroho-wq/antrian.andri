@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
-import os
 import re
+import time
+import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 
@@ -23,8 +26,7 @@ logger = logging.getLogger("antrian.staff_directory")
 DEFAULT_STAFF_SHEET_URL = (
     "https://docs.google.com/spreadsheets/d/17UmpSTcOhMStjnbcMdtDbyJwEVw8bilmT58sAVxVeSw/export?format=csv"
 )
-DEFAULT_EMPLOYEE_API_URL = "https://api-rei-a.vercel.app/api/v1/employees"
-DEFAULT_EMPLOYEE_API_KEY = ""
+DEFAULT_EMPLOYEE_API_URL = "https://rapig-core.rajaemas.cloud/api/frontoffice/employees"
 DEFAULT_SYNCED_STAFF_PASSWORD = "ReiStaff2026!"
 REQUEST_TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 _REDIS_CACHE_KEY = "antrian:staff_directory:v1"
@@ -148,50 +150,137 @@ async def fetch_ionbit_customer_services() -> list[StaffSheetEntry]:
     return entries
 
 
+def _employee_auth_headers(
+    method: str,
+    path_query: str,
+    api_key: str,
+    hmac_secret: str,
+    *,
+    body: bytes = b"",
+) -> dict[str, str]:
+    timestamp = str(time.time_ns() // 1_000_000)
+    nonce = uuid.uuid4().hex
+    canonical = "\n".join(
+        (
+            method.upper(),
+            path_query,
+            timestamp,
+            nonce,
+            hashlib.sha256(body).hexdigest(),
+        )
+    )
+    signature = hmac.new(hmac_secret.encode(), canonical.encode(), hashlib.sha256).hexdigest()
+    return {
+        "X-API-Key": api_key,
+        "X-Timestamp": timestamp,
+        "X-Nonce": nonce,
+        "X-Signature": signature,
+    }
+
+
+def _employee_status(value: object) -> str:
+    if isinstance(value, bool):
+        return "Aktif" if value else "Nonaktif"
+    if isinstance(value, int) and value in (0, 1):
+        return "Aktif" if value == 1 else "Nonaktif"
+    normalized = str(value or "").strip()
+    active_values = {"aktif", "active", "true", "1", "ya", "yes"}
+    inactive_values = {"nonaktif", "inactive", "false", "0", "tidak", "no"}
+    if normalized.lower() in active_values:
+        return "Aktif"
+    if normalized.lower() in inactive_values:
+        return "Nonaktif"
+    return normalized[:80] or "Tidak diketahui"
+
+
+def _employee_position(value: object) -> str:
+    raw_position = str(value or "").strip()
+    normalized = raw_position.lower().replace(" ", "_").replace("-", "_")
+    labels = {
+        "kasir": "Kasir",
+        "penaksir": "Penaksir",
+        "kepala_toko": "Head Store",
+    }
+    return labels.get(normalized, raw_position.replace("_", " ").title()[:160])
+
+
 async def fetch_rei_employees() -> list[StaffSheetEntry]:
-    endpoint = os.getenv("EMPLOYEE_API_URL", "").strip() or DEFAULT_EMPLOYEE_API_URL
-    api_key = os.getenv("EMPLOYEE_API_KEY", "").strip() or DEFAULT_EMPLOYEE_API_KEY
-    if not api_key:
-        raise StaffDirectoryError("EMPLOYEE_API_KEY belum dikonfigurasi", status_code=503)
-    headers = {"X-API-Key": api_key, "Accept": "application/json"}
+    settings = get_settings()
+    endpoint = settings.employee_api_url.strip() or DEFAULT_EMPLOYEE_API_URL
+    api_key = settings.employee_api_key.get_secret_value().strip()
+    hmac_secret = settings.employee_hmac_secret.get_secret_value().strip()
+    if not api_key or not hmac_secret:
+        raise StaffDirectoryError(
+            "EMPLOYEE_API_KEY dan EMPLOYEE_HMAC_SECRET harus dikonfigurasi",
+            status_code=503,
+        )
 
     entries: list[StaffSheetEntry] = []
-    limit = 5000
+    limit = 500
     offset = 0
 
     try:
-        async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT, follow_redirects=False) as client:
             while True:
-                response = await client.get(
+                request = client.build_request(
+                    "GET",
                     endpoint,
-                    headers=headers,
+                    headers={"Accept": "application/json"},
                     params={"limit": limit, "offset": offset},
                 )
+                path_query = request.url.raw_path.decode("ascii")
+                request.headers.update(
+                    _employee_auth_headers(
+                        request.method,
+                        path_query,
+                        api_key,
+                        hmac_secret,
+                        body=request.content,
+                    )
+                )
+                response = await client.send(request)
                 if response.status_code >= 400:
+                    error_code = ""
+                    try:
+                        error_payload = response.json()
+                    except ValueError:
+                        error_payload = {}
+                    if isinstance(error_payload, dict):
+                        error = error_payload.get("error")
+                        if isinstance(error, dict):
+                            error_code = str(error.get("code") or "").strip()
+                    code_detail = f" ({error_code})" if error_code else ""
                     raise StaffDirectoryError(
-                        f"API Data Karyawan mengembalikan status {response.status_code}",
+                        f"Gateway karyawan mengembalikan status {response.status_code}{code_detail}",
                         status_code=502,
                     )
-                payload = response.json()
-                items = payload.get("data") or []
-                total = int(payload.get("total") or 0)
+                try:
+                    payload = response.json()
+                except ValueError as exc:
+                    raise StaffDirectoryError("Gateway karyawan mengembalikan JSON yang tidak valid") from exc
+                if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+                    raise StaffDirectoryError("Format respons Gateway karyawan tidak valid")
+                items = payload["data"]
+                try:
+                    total = int(payload.get("total") or 0)
+                except (TypeError, ValueError) as exc:
+                    raise StaffDirectoryError("Total data Gateway karyawan tidak valid") from exc
                 for item in items:
                     if not isinstance(item, dict):
                         continue
                     nip = str(item.get("nip") or "").strip()
-                    name = str(item.get("nama") or "").strip()
+                    name = str(item.get("nama_lengkap") or "").strip()
                     if not nip or not name:
                         continue
-                    position = str(item.get("kategori_jabatan") or item.get("posisi_jabatan") or "").strip()
                     entries.append(
                         StaffSheetEntry(
                             nip=nip[:64],
                             name=name[:120],
-                            branch_label=str(item.get("cabang") or "").strip()[:120],
-                            company=str(item.get("perusahaan") or "").strip()[:160],
-                            sub_division=str(item.get("sub_divisi") or "").strip()[:160],
-                            position=position[:160],
-                            employment_status="Aktif",
+                            branch_label=str(item.get("cabang_toko") or "").strip()[:120],
+                            company="Raja Emas Indonesia",
+                            sub_division="",
+                            position=_employee_position(item.get("jenis_pekerjaan")),
+                            employment_status=_employee_status(item.get("status_aktif")),
                             phone="",
                             email="",
                         )
@@ -199,10 +288,11 @@ async def fetch_rei_employees() -> list[StaffSheetEntry]:
                 offset += len(items)
                 if not items or (total and offset >= total) or len(items) < limit:
                     break
+                await asyncio.sleep(0.15)
     except StaffDirectoryError:
         raise
     except httpx.HTTPError as exc:
-        raise StaffDirectoryError(f"Gagal mengambil data karyawan dari API: {exc}") from exc
+        raise StaffDirectoryError(f"Gagal mengambil data karyawan dari Gateway: {exc}") from exc
 
     return entries
 
