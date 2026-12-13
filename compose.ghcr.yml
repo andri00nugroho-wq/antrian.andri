@@ -30,9 +30,8 @@ x-backend-environment: &backend-environment
   DIAL_WEBHOOK_SECRET: ${DIAL_WEBHOOK_SECRET:-${DIAL_ID_WEBHOOK_SECRET:-}}
   REI_BRANCH_API_URL: ${REI_BRANCH_API_URL:-https://rei-api.rajaemas.dev/api/branches.php}
   REI_BRANCH_API_KEY: ${REI_BRANCH_API_KEY:-}
-  EMPLOYEE_API_URL: ${EMPLOYEE_API_URL:-https://rapig-core.rajaemas.cloud/api/frontoffice/employees}
+  EMPLOYEE_API_URL: ${EMPLOYEE_API_URL:-https://api-rei-a.vercel.app/api/v1/employees}
   EMPLOYEE_API_KEY: ${EMPLOYEE_API_KEY:-}
-  EMPLOYEE_HMAC_SECRET: ${EMPLOYEE_HMAC_SECRET:-}
   CRM_API_ENABLED: ${CRM_API_ENABLED:-true}
   CRM_API_BASE_URL: ${CRM_API_BASE_URL:-${IONBIT_API_BASE_URL:-}}
   CRM_API_KEY: ${CRM_API_KEY:-${IONBIT_API_KEY:-}}
