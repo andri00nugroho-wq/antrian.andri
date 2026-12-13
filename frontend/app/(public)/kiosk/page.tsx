@@ -69,7 +69,6 @@ function KioskContent({ branchCode }: { branchCode: string }) {
   const [touchedName, setTouchedName] = useState(false);
   const [lookupFound, setLookupFound] = useState(false);
   const [online, setOnline] = useState(true);
-  const [fullscreen, setFullscreen] = useState(false);
   const idempotencyKeyRef = useRef<string | null>(null);
 
   const loadServices = useCallback(async () => {
@@ -287,21 +286,6 @@ function KioskContent({ branchCode }: { branchCode: string }) {
     };
   }, [issuedTicket, resetKiosk]);
 
-  const toggleFullscreen = async () => {
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await document.documentElement.requestFullscreen();
-    } catch {
-      // Ignore browser fullscreen restrictions
-    }
-  };
-
-  useEffect(() => {
-    const onChange = () => setFullscreen(Boolean(document.fullscreenElement));
-    document.addEventListener("fullscreenchange", onChange);
-    return () => document.removeEventListener("fullscreenchange", onChange);
-  }, []);
-
   const branchName = branchLabel ? formatBranchShortName(branchLabel) : branchCode;
 
   return (
@@ -325,15 +309,6 @@ function KioskContent({ branchCode }: { branchCode: string }) {
                 Offline
               </span>
             )}
-            <button
-              type="button"
-              onClick={() => void toggleFullscreen()}
-              aria-label={fullscreen ? "Keluar dari layar penuh" : "Layar penuh"}
-              title={fullscreen ? "Keluar layar penuh" : "Layar penuh"}
-              className="flex h-10 w-10 items-center justify-center rounded-full border border-[#eceafe] bg-white/60 text-[#525252] transition hover:bg-white sm:h-11 sm:w-11"
-            >
-              <Icon name={fullscreen ? "compress" : "expand"} />
-            </button>
           </div>
         </div>
       </header>
