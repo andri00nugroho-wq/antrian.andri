@@ -249,6 +249,18 @@ async def test_display_serving_video_and_prices(client, clean_db, monkeypatch):
     assert payload["tv_video"] == {"enabled": True, "url": "https://example.com/video.mp4", "title": "Video informasi"}
     assert [region["nama"] for region in payload["gold_prices"]["tabel"]["karat"]["wilayah"]] == ["Pulau Jawa"]
 
+
+@pytest.mark.asyncio
+async def test_admin_tv_video_accepts_youtube_url(client, clean_db):
+    use_user(clean_db.admin)
+    response = await client.put(
+        "/api/admin/settings",
+        json={"settings": {"tv_video_url": "https://youtu.be/AbCdEfGhI_1"}},
+    )
+    assert response.status_code == 200
+    settings = {item["key"]: item["value"] for item in response.json()}
+    assert settings["tv_video_url"] == "https://www.youtube.com/watch?v=AbCdEfGhI_1"
+
     prices = await client.get("/api/prices")
     assert prices.status_code == 200
     assert prices.json()["mata_uang"] == "IDR"

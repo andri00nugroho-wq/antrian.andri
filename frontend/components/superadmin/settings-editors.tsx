@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Icon } from "@/components/icon";
 import {
   Alert,
@@ -47,6 +47,7 @@ import {
   type SuperadminSection,
 } from "@/components/superadmin/superadmin-shell";
 import { api, mediaUrl } from "@/lib/api";
+import { getYouTubeVideoId, youtubeEmbedUrl } from "@/lib/video";
 import { errorMessage, formatBranchDisplayName, formatDate, formatDateTime, formatTime } from "@/lib/format";
 import type {
   ActivityLog,
@@ -292,12 +293,11 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [uploadName, setUploadName] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const uploadRef = useRef<HTMLInputElement>(null);
   const hasUploadedVideo = /^\/api\/media\//.test(url);
+  const youtubeVideoId = getYouTubeVideoId(url);
+  const hasVideoSource = Boolean(url.trim());
 
   const loadVideo = useCallback(async (target: string) => {
     setLoading(true);
@@ -308,7 +308,6 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
       setEnabled(result.enabled);
       setUrl(result.url);
       setTitle(result.title || "Informasi Raja Emas Indonesia");
-      setUploadName(null);
     } catch (err) {
       setError(err);
     } finally {
@@ -320,38 +319,11 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
     void loadVideo(selectedBranchId);
   }, [loadVideo, selectedBranchId]);
 
-  const uploadVideo = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    if (!["video/mp4", "video/webm"].includes(file.type) || !/\.(mp4|webm)$/i.test(file.name)) {
-      setNotice({ tone: "danger", message: "Pilih berkas video MP4 atau WebM." });
-      return;
-    }
-    if (file.size > 104857600) {
-      setNotice({ tone: "danger", message: "Ukuran video maksimal 100 MB." });
-      return;
-    }
-    setUploading(true);
-    setNotice(null);
-    try {
-      const result = await api.uploadSuperadminMedia(file);
-      setUploadName(`${result.filename} · ${(result.size_bytes / 1024 / 1024).toFixed(1)} MB`);
-      setUrl(result.url);
-      setEnabled(true);
-      setNotice({ tone: "success", message: "Video berhasil diunggah. Klik Simpan Video TV untuk menerapkannya." });
-    } catch (err) {
-      setNotice({ tone: "danger", message: errorMessage(err) });
-    } finally {
-      setUploading(false);
-    }
-  };
-
   const handleSave = async (event: FormEvent) => {
     event.preventDefault();
     const cleanUrl = url.trim();
-    if (enabled && !/^\/api\/media\//.test(cleanUrl)) {
-      setNotice({ tone: "danger", message: "Wajib unggah file video (MP4 atau WebM) terlebih dahulu jika video TV aktif." });
+    if (enabled && !getYouTubeVideoId(cleanUrl) && !/^\/api\/media\/[a-f0-9]{32}\.(?:mp4|webm)$/.test(cleanUrl)) {
+      setNotice({ tone: "danger", message: "Masukkan URL YouTube yang valid jika video TV diaktifkan." });
       return;
     }
     setSaving(true);
@@ -371,8 +343,8 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
         tone: "success",
         message:
           selectedBranchId === "global"
-            ? "Pengaturan video TV global berhasil disimpan."
-            : "Pengaturan video TV cabang berhasil disimpan.",
+            ? "Tautan video TV global berhasil disimpan."
+            : "Tautan video TV cabang berhasil disimpan.",
       });
     } catch (err) {
       setNotice({ tone: "danger", message: errorMessage(err) });
@@ -393,7 +365,6 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
       setEnabled(updated.enabled);
       setUrl(updated.url);
       setTitle(updated.title);
-      setUploadName(null);
       setNotice({
         tone: "success",
         message:
@@ -422,7 +393,6 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
       setEnabled(updated.enabled);
       setUrl(updated.url);
       setTitle(updated.title || "Informasi Raja Emas Indonesia");
-      setUploadName(null);
       setNotice({
         tone: "success",
         message:
@@ -447,7 +417,7 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
           <div>
             <h2 className="text-base font-black text-ink">Pengaturan Video TV</h2>
             <p className="mt-0.5 text-xs leading-relaxed text-muted">
-              Wajib unggah file video MP4 atau WebM (maksimal 100 MB) dari perangkat untuk ditampilkan di layar TV cabang.
+              Masukkan tautan YouTube agar video dapat diputar di layar TV cabang.
             </p>
           </div>
         </div>
@@ -486,7 +456,7 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
           type="button"
           variant="outline"
           loading={resetting}
-          disabled={loading || saving || uploading}
+          disabled={loading || saving || deleting}
           onClick={() => void handleReset()}
         >
           {selectedBranchId === "global" ? "Kembalikan ke Standar" : "Ikuti Standar Pusat"}
@@ -524,50 +494,32 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
             </span>
           </label>
 
-          <div className="rounded-2xl border border-dashed border-brand/30 bg-brand-soft/30 p-4 sm:flex sm:items-center sm:justify-between sm:gap-4">
-            <div className="flex items-start gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-brand shadow-sm">
-                <Icon name="cloud" />
-              </span>
-              <div>
-                <p className="text-sm font-extrabold text-ink">Unggah video dari perangkat</p>
-                <p className="mt-1 text-xs leading-relaxed text-muted">
-                  MP4 atau WebM, maksimal 100 MB. Berkas tersimpan permanen di server.
-                </p>
-                {uploadName ? <p className="mt-2 break-all text-[11px] font-bold text-brand">{uploadName}</p> : null}
-              </div>
-            </div>
-            <div className="mt-4 flex flex-wrap shrink-0 gap-2 sm:mt-0">
-              <input
-                ref={uploadRef}
-                type="file"
-                accept="video/mp4,video/webm,.mp4,.webm"
-                className="hidden"
-                onChange={(event) => void uploadVideo(event)}
+          <div className="space-y-2">
+            <Field label="URL video YouTube" htmlFor="superadmin-tv-video-url" required={enabled}>
+              <Input
+                id="superadmin-tv-video-url"
+                value={url}
+                onChange={(event) => setUrl(event.target.value)}
+                placeholder="https://www.youtube.com/watch?v=..."
+                maxLength={2048}
+                required={enabled}
               />
+            </Field>
+            <p className="text-xs leading-relaxed text-muted">
+              Gunakan video publik atau tidak terdaftar dan pastikan pemilik mengizinkan penyematan (embed).
+            </p>
+            {hasVideoSource ? (
               <Button
                 type="button"
                 variant="outline"
-                icon="cloud"
-                loading={uploading}
+                loading={deleting}
                 disabled={saving || resetting || deleting}
-                onClick={() => uploadRef.current?.click()}
+                className="border-red-300 text-red-700 hover:bg-red-50"
+                onClick={() => void handleDeleteVideo()}
               >
-                {uploading ? "Mengunggah" : hasUploadedVideo ? "Ganti video" : "Pilih video"}
+                {deleting ? "Menghapus" : "Hapus video"}
               </Button>
-              {hasUploadedVideo ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  loading={deleting}
-                  disabled={saving || resetting || uploading}
-                  className="border-red-300 text-red-700 hover:bg-red-50"
-                  onClick={() => void handleDeleteVideo()}
-                >
-                  {deleting ? "Menghapus" : "Hapus video"}
-                </Button>
-              ) : null}
-            </div>
+            ) : null}
           </div>
 
           <Field label="Judul video" htmlFor="superadmin-tv-video-title" required>
@@ -581,7 +533,19 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
             />
           </Field>
 
-          {hasUploadedVideo ? (
+          {youtubeVideoId ? (
+            <div className="overflow-hidden rounded-2xl border border-line bg-navy">
+              <iframe
+                key={youtubeVideoId}
+                src={youtubeEmbedUrl(youtubeVideoId)}
+                title="Pratinjau video TV"
+                allow="autoplay; encrypted-media; picture-in-picture"
+                referrerPolicy="strict-origin-when-cross-origin"
+                loading="lazy"
+                className="aspect-video max-h-72 w-full bg-navy"
+              />
+            </div>
+          ) : hasUploadedVideo ? (
             <div className="overflow-hidden rounded-2xl border border-line bg-navy">
               <video
                 key={url}
@@ -595,7 +559,7 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
           ) : null}
 
           <div className="flex justify-end">
-            <Button type="submit" icon="check" loading={saving} disabled={resetting || uploading || deleting}>
+            <Button type="submit" icon="check" loading={saving} disabled={resetting || deleting}>
               Simpan Video TV
             </Button>
           </div>

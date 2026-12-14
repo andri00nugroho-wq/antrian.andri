@@ -9,6 +9,7 @@ import { TvGoldChart } from "@/components/tv-gold-chart";
 import { ErrorState, LoadingState, cx } from "@/components/ui";
 import { api, mediaUrl } from "@/lib/api";
 import { errorMessage, formatClock, formatDate, formatGoldProductName, formatTime } from "@/lib/format";
+import { getYouTubeVideoId, youtubeEmbedUrl } from "@/lib/video";
 import type { CalledTicket, DisplayData } from "@/lib/types";
 import { useQueueSocket } from "@/lib/ws";
 
@@ -265,6 +266,7 @@ function TvContent({ branchCode }: { branchCode: string }) {
   }, []);
 
   const videoUrl = display?.tv_video.url ?? "";
+  const youtubeVideoId = getYouTubeVideoId(videoUrl);
   const videoError = failedVideoUrl === videoUrl ? "Video tidak dapat diputar. Periksa file video di Superadmin." : null;
 
   useEffect(() => {
@@ -625,6 +627,17 @@ function TvContent({ branchCode }: { branchCode: string }) {
                           <div className="flex h-full w-full items-center justify-center px-6 text-center text-sm font-bold text-amber-200" role="status">
                             {videoError}
                           </div>
+                        ) : youtubeVideoId ? (
+                          showChartSlide ? null : (
+                            <iframe
+                              key={videoUrl}
+                              src={youtubeEmbedUrl(youtubeVideoId, { autoplay: true, controls: false, loop: true })}
+                              title={display.tv_video.title || "Video perusahaan"}
+                              allow="autoplay; encrypted-media; picture-in-picture"
+                              referrerPolicy="strict-origin-when-cross-origin"
+                              className="h-full w-full border-0 bg-[#120729]"
+                            />
+                          )
                         ) : (
                           <video
                             ref={videoElRef}

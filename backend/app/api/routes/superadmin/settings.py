@@ -1,3 +1,4 @@
+from ....services.video import normalize_youtube_url
 from .common import *
 
 
@@ -228,9 +229,12 @@ async def _validate_superadmin_video_url(value: str, db: AsyncSession) -> str:
         if not asset:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Video upload tidak ditemukan")
         return url
+    youtube_url = normalize_youtube_url(url)
+    if youtube_url:
+        return youtube_url
     raise HTTPException(
         status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-        detail="Wajib mengunggah file video MP4 atau WebM langsung (tautan eksternal/YouTube tidak diizinkan).",
+        detail="Gunakan URL YouTube yang valid atau video yang sebelumnya sudah diunggah.",
     )
 
 

@@ -46,6 +46,7 @@ from ...services.activity_service import record_activity
 from ...services.branch_service import STANDARD_SERVICE_NAMES
 from ...services.jobs import enqueue_realtime_event, retry_failed_job
 from ...services.settings_service import DEFAULT_SETTINGS, get_settings_map, set_settings
+from ...services.video import is_youtube_host, normalize_youtube_url
 
 router = APIRouter(prefix="/admin", tags=["Admin"], dependencies=[Depends(require_admin)])
 
@@ -75,6 +76,11 @@ async def validate_video_url(value: object, scope: BranchScope, db: AsyncSession
         if scope.user.role != UserRole.SUPERADMIN and asset.branch_id not in {None, scope.branch.id}:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Video milik cabang lain")
         return url
+    youtube_url = normalize_youtube_url(url)
+    if youtube_url:
+        return youtube_url
+    if is_youtube_host(url):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="URL YouTube tidak valid")
     try:
         parsed = urlsplit(url)
         hostname = parsed.hostname

@@ -94,6 +94,34 @@ async def test_superadmin_authorization_and_branch_creation(client, clean_db) ->
 
 
 @pytest.mark.asyncio
+async def test_superadmin_tv_video_accepts_youtube_url(client, clean_db) -> None:
+    superadmin = await create_superadmin()
+    use_user(superadmin)
+
+    response = await client.put(
+        "/api/superadmin/tv-video",
+        json={
+            "enabled": True,
+            "url": "https://youtu.be/AbCdEfGhI_1?t=30",
+            "title": "Informasi Cabang",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["url"] == "https://www.youtube.com/watch?v=AbCdEfGhI_1"
+    assert response.json()["enabled"] is True
+
+    invalid = await client.put(
+        "/api/superadmin/tv-video",
+        json={
+            "enabled": True,
+            "url": "https://www.youtube.com/channel/UCexample",
+            "title": "Link tidak valid",
+        },
+    )
+    assert invalid.status_code == 422
+
+
+@pytest.mark.asyncio
 async def test_branch_admin_cannot_read_or_modify_another_branch(client, clean_db) -> None:
     superadmin = await create_superadmin()
     use_user(superadmin)
