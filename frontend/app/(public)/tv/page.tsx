@@ -9,6 +9,7 @@ import { TvGoldChart } from "@/components/tv-gold-chart";
 import { ErrorState, LoadingState, cx } from "@/components/ui";
 import { api, mediaUrl } from "@/lib/api";
 import { errorMessage, formatClock, formatDate, formatGoldProductName, formatTime } from "@/lib/format";
+import { downloadAndCacheVideo, getCachedVideoBlobUrl, getLatestCachedVideo } from "@/lib/tv-video-cache";
 import { getYouTubeVideoId, youtubeEmbedUrl } from "@/lib/video";
 import type { CalledTicket, DisplayData } from "@/lib/types";
 import { useQueueSocket } from "@/lib/ws";
@@ -55,6 +56,26 @@ function TvContent({ branchCode }: { branchCode: string }) {
   const [videoTurnPosition, setVideoTurnPosition] = useState(0);
   const [videoTurnStatus, setVideoTurnStatus] = useState<"checking" | "waiting" | "playing" | "unavailable">("checking");
   const [videoTurnExpired, setVideoTurnExpired] = useState(false);
+  const [resolvedVideo, setResolvedVideo] = useState<{ sourceUrl: string; blobUrl: string } | null>(null);
+  const resolvedBlobUrlRef = useRef<string | null>(null);
+
+  const setResolvedVideoSafe = useCallback((next: { sourceUrl: string; blobUrl: string } | null) => {
+    const prevBlob = resolvedBlobUrlRef.current;
+    if (prevBlob && prevBlob !== next?.blobUrl) {
+      URL.revokeObjectURL(prevBlob);
+    }
+    resolvedBlobUrlRef.current = next?.blobUrl ?? null;
+    setResolvedVideo(next);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (resolvedBlobUrlRef.current) {
+        URL.revokeObjectURL(resolvedBlobUrlRef.current);
+        resolvedBlobUrlRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setVideoClientId(window.crypto.randomUUID());
@@ -316,47 +337,6 @@ function TvContent({ branchCode }: { branchCode: string }) {
     });
   }, [branchCode, videoClientId]);
 
-  const CACHED_VIDEOS_KEY = "antrian_tv_cached_videos";
-  const isVideoCached = (url: string): boolean => {
-    if (!url || typeof window === "undefined") return false;
-    try {
-      const raw = window.localStorage.getItem(CACHED_VIDEOS_KEY);
-      if (!raw) return false;
-      const list = JSON.parse(raw);
-      return Array.isArray(list) && list.includes(url);
-    } catch {
-      return false;
-    }
-  };
-  const markVideoCached = (url: string): void => {
-    if (!url || typeof window === "undefined") return;
-    try {
-      const raw = window.localStorage.getItem(CACHED_VIDEOS_KEY);
-      const list: string[] = raw ? (JSON.parse(raw) as string[]) : [];
-      const next = [url, ...list.filter((item) => item !== url)].slice(0, 10);
-      window.localStorage.setItem(CACHED_VIDEOS_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore storage quota errors
-    }
-  };
-  const getLatestCachedVideoUrl = (excludeUrl?: string): string | null => {
-    if (typeof window === "undefined") return null;
-    try {
-      const raw = window.localStorage.getItem(CACHED_VIDEOS_KEY);
-      if (!raw) return null;
-      const list = JSON.parse(raw);
-      if (!Array.isArray(list)) return null;
-      const found = list.find(
-        (item): item is string =>
-          typeof item === "string" && item.length > 0 && item !== excludeUrl && item !== failedVideoUrl,
-      );
-      return found ?? null;
-    } catch {
-      return null;
-    }
-  };
-  const fallbackCachedVideoUrl = !canPlayVideo && !youtubeVideoId ? getLatestCachedVideoUrl(videoUrl) : null;
-  const activeVideoSrcUrl = canPlayVideo ? videoUrl : fallbackCachedVideoUrl;
   const getStaggerDelayMs = (code: string): number => {
     let hash = 0;
     for (let i = 0; i < code.length; i += 1) {
@@ -371,7 +351,8 @@ function TvContent({ branchCode }: { branchCode: string }) {
       return;
     }
 
-    if (youtubeVideoId || isVideoCached(videoUrl)) {
+    if (youtubeVideoId) {
+      setResolvedVideoSafe(null);
       setVideoTurnGranted(true);
       setVideoTurnPosition(0);
       setVideoTurnStatus("playing");
@@ -381,52 +362,113 @@ function TvContent({ branchCode }: { branchCode: string }) {
     let active = true;
     let timer: number | null = null;
     let inFlight: Promise<{ granted: boolean; position: number }> | null = null;
+    let downloadController: AbortController | null = null;
     let acquiredSlot = false;
+    let hasFallbackOldVideo = false;
+
+    const releaseSlot = async () => {
+      if (!acquiredSlot) return;
+      acquiredSlot = false;
+      try {
+        await api.tvVideoPlayback(branchCode, videoClientId, "release");
+      } catch (releaseError) {
+        console.error("Gagal melepas giliran video TV", releaseError);
+      }
+    };
 
     const requestTurn = async () => {
+      if (!active) return;
       inFlight = api.tvVideoPlayback(branchCode, videoClientId, "acquire");
       try {
         const lease = await inFlight;
         if (!active) return;
         acquiredSlot = lease.granted;
-        setVideoTurnGranted(lease.granted);
         setVideoTurnPosition(lease.position);
-        setVideoTurnStatus(lease.granted ? "playing" : "waiting");
-        if (!lease.granted && active) {
-          timer = window.setTimeout(requestTurn, 5_000);
+        if (!lease.granted) {
+          setVideoTurnGranted(false);
+          setVideoTurnStatus("waiting");
+          timer = window.setTimeout(() => void requestTurn(), 5_000);
+          return;
+        }
+        downloadController = new AbortController();
+        try {
+          const blobUrl = await downloadAndCacheVideo(videoUrl, mediaUrl(videoUrl), downloadController.signal);
+          if (!active) {
+            URL.revokeObjectURL(blobUrl);
+            return;
+          }
+          setFailedVideoUrl(null);
+          setResolvedVideoSafe({ sourceUrl: videoUrl, blobUrl });
+          setVideoTurnGranted(true);
+          setVideoTurnStatus("playing");
+        } catch {
+          if (!active) return;
+          if (!hasFallbackOldVideo) {
+            setFailedVideoUrl(videoUrl);
+          }
+          timer = window.setTimeout(() => void requestTurn(), 30_000);
+        } finally {
+          downloadController = null;
+          await releaseSlot();
         }
       } catch {
         if (active) {
           acquiredSlot = false;
           setVideoTurnGranted(false);
           setVideoTurnStatus("unavailable");
-          timer = window.setTimeout(requestTurn, 10_000);
+          timer = window.setTimeout(() => void requestTurn(), 10_000);
         }
       } finally {
         inFlight = null;
       }
     };
 
-    timer = window.setTimeout(() => {
-      timer = null;
-      void requestTurn();
-    }, getStaggerDelayMs(branchCode));
+    void (async () => {
+      const cachedBlob = await getCachedVideoBlobUrl(videoUrl);
+      if (!active) {
+        if (cachedBlob) URL.revokeObjectURL(cachedBlob);
+        return;
+      }
+      if (cachedBlob) {
+        setFailedVideoUrl(null);
+        setResolvedVideoSafe({ sourceUrl: videoUrl, blobUrl: cachedBlob });
+        setVideoTurnGranted(true);
+        setVideoTurnPosition(0);
+        setVideoTurnStatus("playing");
+        return;
+      }
+
+      const oldCached = await getLatestCachedVideo(videoUrl);
+      if (!active) {
+        if (oldCached) URL.revokeObjectURL(oldCached.blobUrl);
+        return;
+      }
+      if (oldCached) {
+        hasFallbackOldVideo = true;
+        setResolvedVideoSafe(oldCached);
+      } else {
+        setResolvedVideoSafe(null);
+      }
+      setVideoTurnGranted(false);
+      setVideoTurnStatus("checking");
+      timer = window.setTimeout(() => {
+        timer = null;
+        void requestTurn();
+      }, getStaggerDelayMs(branchCode));
+    })();
 
     return () => {
       active = false;
       if (timer !== null) window.clearTimeout(timer);
+      downloadController?.abort();
       if (acquiredSlot || inFlight) {
         void (async () => {
           if (inFlight) await inFlight.catch(() => undefined);
-          try {
-            await api.tvVideoPlayback(branchCode, videoClientId, "release");
-          } catch (releaseError) {
-            console.error("Gagal melepas giliran video TV saat menutup tampilan", releaseError);
-          }
+          await releaseSlot();
         })();
       }
     };
-  }, [branchCode, videoClientId, shouldRequestVideoTurn, youtubeVideoId, videoUrl]);
+  }, [branchCode, videoClientId, shouldRequestVideoTurn, youtubeVideoId, videoUrl, setResolvedVideoSafe]);
 
   const canShowSecondPhase = hasChartHistory || hasLmReiPrices;
   const showChartSlide = rightPanelMode === "chart" && hasChartHistory;
@@ -767,16 +809,14 @@ function TvContent({ branchCode }: { branchCode: string }) {
                           <div className="flex h-full w-full items-center justify-center px-6 text-center text-sm font-bold text-amber-200" role="status">
                             {videoError}
                           </div>
-                        ) : !canPlayVideo && !fallbackCachedVideoUrl ? (
-                          <div className="flex h-full w-full items-center justify-center px-6 text-center text-sm font-semibold text-[#eceafe]" role="status">
-                            {videoTurnStatus === "unavailable"
-                              ? "Pengatur giliran video tidak tersedia. Video dijeda."
-                              : videoTurnStatus === "checking"
-                                ? "Memeriksa giliran video..."
-                                : `Mengunduh giliran video baru. Menunggu slot${videoTurnPosition > 0 ? ` (${videoTurnPosition})` : ""}...`}
-                          </div>
                         ) : youtubeVideoId ? (
-                          showChartSlide ? null : (
+                          !canPlayVideo ? (
+                            <div className="flex h-full w-full items-center justify-center px-6 text-center text-sm font-semibold text-[#eceafe]" role="status">
+                              {videoTurnStatus === "unavailable"
+                                ? "Pengatur giliran video tidak tersedia. Video dijeda."
+                                : "Memeriksa giliran video..."}
+                            </div>
+                          ) : showChartSlide ? null : (
                             <iframe
                               key={videoUrl}
                               src={youtubeEmbedUrl(youtubeVideoId, { autoplay: true, controls: false, loop: true })}
@@ -786,15 +826,23 @@ function TvContent({ branchCode }: { branchCode: string }) {
                               className="h-full w-full border-0 bg-[#120729]"
                             />
                           )
+                        ) : !resolvedVideo ? (
+                          <div className="flex h-full w-full items-center justify-center px-6 text-center text-sm font-semibold text-[#eceafe]" role="status">
+                            {videoTurnStatus === "unavailable"
+                              ? "Pengatur giliran video tidak tersedia. Video dijeda."
+                              : videoTurnStatus === "checking"
+                                ? "Memeriksa cache video..."
+                                : `Mengunduh giliran video baru. Menunggu slot${videoTurnPosition > 0 ? ` (${videoTurnPosition})` : ""}...`}
+                          </div>
                         ) : (
                           <video
                             ref={videoElRef}
-                            key={activeVideoSrcUrl ?? videoUrl}
-                            src={mediaUrl(activeVideoSrcUrl ?? videoUrl)}
+                            key={resolvedVideo.sourceUrl}
+                            src={resolvedVideo.blobUrl}
                             autoPlay
                             muted
                             playsInline
-                            preload="metadata"
+                            preload="auto"
                             onCanPlay={(event) => {
                               const el = event.currentTarget;
                               el.muted = true;
@@ -802,16 +850,15 @@ function TvContent({ branchCode }: { branchCode: string }) {
                                 void el.play().catch(() => {});
                               }
                             }}
-                            onCanPlayThrough={() => {
-                              if (canPlayVideo && !isVideoCached(videoUrl)) {
-                                markVideoCached(videoUrl);
-                                if (videoClientId) {
-                                  void api.tvVideoPlayback(branchCode, videoClientId, "release").catch(() => {});
-                                }
-                              }
-                            }}
                             onError={() => {
-                              if (activeVideoSrcUrl) setFailedVideoUrl(activeVideoSrcUrl);
+                              const failedUrl = resolvedVideo.sourceUrl;
+                              void getLatestCachedVideo(failedUrl).then((fallback) => {
+                                if (fallback) {
+                                  setResolvedVideoSafe(fallback);
+                                  return;
+                                }
+                                setFailedVideoUrl(failedUrl);
+                              });
                             }}
                             onEnded={(event) => {
                               if (canShowSecondPhase) {
@@ -822,7 +869,7 @@ function TvContent({ branchCode }: { branchCode: string }) {
                               el.currentTime = 0;
                               void el.play().catch(() => {});
                             }}
-                            id={`tv-video-${activeVideoSrcUrl ?? videoUrl}`}
+                            id={`tv-video-${resolvedVideo.sourceUrl}`}
                             className="h-full w-full bg-[#120729] object-contain"
                           />
                         )
