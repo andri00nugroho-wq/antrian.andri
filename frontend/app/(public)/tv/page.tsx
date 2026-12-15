@@ -316,66 +316,99 @@ function TvContent({ branchCode }: { branchCode: string }) {
     });
   }, [branchCode, videoClientId]);
 
+  const CACHED_VIDEOS_KEY = "antrian_tv_cached_videos";
+  const isVideoCached = (url: string): boolean => {
+    if (!url || typeof window === "undefined") return false;
+    try {
+      const raw = window.localStorage.getItem(CACHED_VIDEOS_KEY);
+      if (!raw) return false;
+      const list = JSON.parse(raw);
+      return Array.isArray(list) && list.includes(url);
+    } catch {
+      return false;
+    }
+  };
+  const markVideoCached = (url: string): void => {
+    if (!url || typeof window === "undefined") return;
+    try {
+      const raw = window.localStorage.getItem(CACHED_VIDEOS_KEY);
+      const list: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+      const next = [url, ...list.filter((item) => item !== url)].slice(0, 10);
+      window.localStorage.setItem(CACHED_VIDEOS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+  const getStaggerDelayMs = (code: string): number => {
+    let hash = 0;
+    for (let i = 0; i < code.length; i += 1) {
+      hash = (hash * 31 + code.charCodeAt(i)) >>> 0;
+    }
+    return (hash % 15) * 1000 + Math.floor(Math.random() * 2000);
+  };
+
   useEffect(() => {
     if (!shouldRequestVideoTurn || !videoClientId) {
       setVideoTurnGranted(false);
       return;
     }
 
+    if (youtubeVideoId || isVideoCached(videoUrl)) {
+      setVideoTurnGranted(true);
+      setVideoTurnPosition(0);
+      setVideoTurnStatus("playing");
+      return;
+    }
+
     let active = true;
     let timer: number | null = null;
-    let youtubeSlotTimer: number | null = null;
     let inFlight: Promise<{ granted: boolean; position: number }> | null = null;
-    let wasGranted = false;
+    let acquiredSlot = false;
 
     const requestTurn = async () => {
       inFlight = api.tvVideoPlayback(branchCode, videoClientId, "acquire");
       try {
         const lease = await inFlight;
         if (!active) return;
-        if (lease.granted && youtubeVideoId && !wasGranted) {
-          youtubeSlotTimer = window.setTimeout(() => {
-            setVideoTurnExpired(true);
-            setVideoTurnGranted(false);
-            setVideoTurnStatus("waiting");
-          }, 5 * 60 * 1000);
-        } else if (!lease.granted && youtubeSlotTimer !== null) {
-          window.clearTimeout(youtubeSlotTimer);
-          youtubeSlotTimer = null;
-        }
-        wasGranted = lease.granted;
+        acquiredSlot = lease.granted;
         setVideoTurnGranted(lease.granted);
         setVideoTurnPosition(lease.position);
         setVideoTurnStatus(lease.granted ? "playing" : "waiting");
+        if (!lease.granted && active) {
+          timer = window.setTimeout(requestTurn, 5_000);
+        }
       } catch {
         if (active) {
-          wasGranted = false;
-          if (youtubeSlotTimer !== null) window.clearTimeout(youtubeSlotTimer);
-          youtubeSlotTimer = null;
+          acquiredSlot = false;
           setVideoTurnGranted(false);
           setVideoTurnStatus("unavailable");
+          timer = window.setTimeout(requestTurn, 10_000);
         }
       } finally {
         inFlight = null;
-        if (active) timer = window.setTimeout(requestTurn, 10_000);
       }
     };
 
-    void requestTurn();
+    timer = window.setTimeout(() => {
+      timer = null;
+      void requestTurn();
+    }, getStaggerDelayMs(branchCode));
+
     return () => {
       active = false;
       if (timer !== null) window.clearTimeout(timer);
-      if (youtubeSlotTimer !== null) window.clearTimeout(youtubeSlotTimer);
-      void (async () => {
-        if (inFlight) await inFlight.catch(() => undefined);
-        try {
-          await api.tvVideoPlayback(branchCode, videoClientId, "release");
-        } catch (releaseError) {
-          console.error("Gagal melepas giliran video TV saat menutup tampilan", releaseError);
-        }
-      })();
+      if (acquiredSlot || inFlight) {
+        void (async () => {
+          if (inFlight) await inFlight.catch(() => undefined);
+          try {
+            await api.tvVideoPlayback(branchCode, videoClientId, "release");
+          } catch (releaseError) {
+            console.error("Gagal melepas giliran video TV saat menutup tampilan", releaseError);
+          }
+        })();
+      }
     };
-  }, [branchCode, videoClientId, shouldRequestVideoTurn, youtubeVideoId, releaseVideoTurn]);
+  }, [branchCode, videoClientId, shouldRequestVideoTurn, youtubeVideoId, videoUrl]);
 
   const canShowSecondPhase = hasChartHistory || hasLmReiPrices;
   const showChartSlide = rightPanelMode === "chart" && hasChartHistory;
@@ -751,13 +784,23 @@ function TvContent({ branchCode }: { branchCode: string }) {
                                 void el.play().catch(() => {});
                               }
                             }}
+                            onCanPlayThrough={() => {
+                              if (!isVideoCached(videoUrl)) {
+                                markVideoCached(videoUrl);
+                                if (videoClientId) {
+                                  void api.tvVideoPlayback(branchCode, videoClientId, "release").catch(() => {});
+                                }
+                              }
+                            }}
                             onError={() => setFailedVideoUrl(videoUrl)}
-                            onEnded={() => {
+                            onEnded={(event) => {
                               if (canShowSecondPhase) {
                                 setRightPanelMode("chart");
                                 return;
                               }
-                              releaseVideoTurn();
+                              const el = event.currentTarget;
+                              el.currentTime = 0;
+                              void el.play().catch(() => {});
                             }}
                             id={`tv-video-${videoUrl}`}
                             className="h-full w-full bg-[#120729] object-contain"

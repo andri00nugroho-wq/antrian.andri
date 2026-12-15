@@ -6,7 +6,8 @@ from dataclasses import dataclass
 import redis.asyncio as redis
 
 _KEY_PREFIX = "antrian:{tv-video}:"
-_LEASE_TTL_SECONDS = 45
+_LEASE_TTL_SECONDS = 30
+_MAX_CONCURRENT_DOWNLOADS = 10
 
 _PLAYBACK_LEASE_SCRIPT = """
 local lease_key = KEYS[1]
@@ -17,12 +18,17 @@ local member = ARGV[1]
 local ttl = tonumber(ARGV[2])
 local action = ARGV[3]
 local heartbeat_prefix = ARGV[4]
+local max_slots = tonumber(ARGV[5]) or 10
+local now = tonumber(redis.call("TIME")[1])
+
+if redis.call("TYPE", lease_key)["ok"] == "string" then
+    redis.call("DEL", lease_key)
+end
+
+redis.call("ZREMRANGEBYSCORE", lease_key, "-inf", now)
 
 local function promote_next()
-    if redis.call("EXISTS", lease_key) == 1 then
-        return
-    end
-    while true do
+    while redis.call("ZCARD", lease_key) < max_slots do
         local candidates = redis.call("ZRANGE", queue_key, 0, 0)
         if #candidates == 0 then
             return
@@ -30,16 +36,13 @@ local function promote_next()
         local candidate = candidates[1]
         redis.call("ZREM", queue_key, candidate)
         if redis.call("EXISTS", heartbeat_prefix .. candidate) == 1 then
-            redis.call("SET", lease_key, candidate, "EX", ttl)
-            return
+            redis.call("ZADD", lease_key, now + ttl, candidate)
         end
     end
 end
 
 if action == "release" then
-    if redis.call("GET", lease_key) == member then
-        redis.call("DEL", lease_key)
-    end
+    redis.call("ZREM", lease_key, member)
     redis.call("ZREM", queue_key, member)
     redis.call("DEL", heartbeat_key)
     promote_next()
@@ -47,8 +50,8 @@ if action == "release" then
 end
 
 redis.call("SET", heartbeat_key, "1", "EX", ttl)
-if redis.call("GET", lease_key) == member then
-    redis.call("EXPIRE", lease_key, ttl)
+if redis.call("ZSCORE", lease_key, member) then
+    redis.call("ZADD", lease_key, now + ttl, member)
     redis.call("ZREM", queue_key, member)
     return {1, 0}
 end
@@ -59,7 +62,7 @@ if not redis.call("ZSCORE", queue_key, member) then
 end
 promote_next()
 
-if redis.call("GET", lease_key) == member then
+if redis.call("ZSCORE", lease_key, member) then
     return {1, 0}
 end
 local rank = redis.call("ZRANK", queue_key, member)
@@ -93,5 +96,6 @@ async def update_video_playback_lease(
         _LEASE_TTL_SECONDS,
         "release" if release else "acquire",
         heartbeat_prefix,
+        _MAX_CONCURRENT_DOWNLOADS,
     )
     return VideoPlaybackLease(granted=bool(int(result[0])), position=int(result[1]))
