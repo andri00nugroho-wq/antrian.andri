@@ -44,6 +44,7 @@ x-backend-environment: &backend-environment
   S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
   S3_REGION: ${S3_REGION:-us-east-1}
   S3_PREFIX: ${S3_PREFIX:-antrian/media}
+  S3_PRESIGN_TTL_SECONDS: ${S3_PRESIGN_TTL_SECONDS:-3600}
 
 services:
   postgres:
@@ -136,6 +137,29 @@ services:
       <<: *backend-environment
       PYTHONDONTWRITEBYTECODE: "1"
       PYTHONUNBUFFERED: "1"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import os; os.kill(1, 0)\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      backend:
+        condition: service_healthy
+    logging: *default-logging
+
+  media-worker:
+    image: antrian-backend:local
+    pull_policy: never
+    command: ["python", "-m", "app.media_worker"]
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: "0.5"
+    environment:
+      <<: *backend-environment
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - media_data:/data/media
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import os; os.kill(1, 0)\""]
       interval: 30s

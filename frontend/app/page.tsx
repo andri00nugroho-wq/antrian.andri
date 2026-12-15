@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { LoginScreen } from "@/components/login-screen";
 import { LoadingState } from "@/components/ui";
-import { api, clearAccessToken, getAccessToken, setAccessToken, setStoredUser } from "@/lib/api";
+import { api, clearAccessToken, getAccessToken, getStoredUser, setAccessToken, setStoredUser } from "@/lib/api";
 import { errorMessage } from "@/lib/format";
 import type { User } from "@/lib/types";
 
@@ -26,6 +26,15 @@ export default function HomePage() {
     const token = getAccessToken();
     if (!token) {
       setChecking(false);
+      return;
+    }
+    const storedUser = getStoredUser();
+    if (
+      storedUser?.role === "superadmin" ||
+      storedUser?.role === "admin" ||
+      storedUser?.role === "staff"
+    ) {
+      router.replace(roleHomePath(storedUser.role));
       return;
     }
     api.me()

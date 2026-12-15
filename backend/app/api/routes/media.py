@@ -4,7 +4,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +15,7 @@ from ...models import MediaAsset, User, UserRole
 from ...schemas import MediaUploadRead
 from ...security import BranchScope, get_branch_scope, require_superadmin
 from ...services.activity_service import record_activity
+from ...services.media_storage import media_directory
 from ...services.s3_storage import (
     S3StorageError,
     delete_s3_object,
@@ -26,13 +27,6 @@ router = APIRouter(tags=["Media"])
 _FILENAME = re.compile(r"[a-f0-9]{32}\.(?:mp4|webm)")
 _CHUNK_SIZE = 64 * 1024
 _MEDIA_TYPES = {".mp4": "video/mp4", ".webm": "video/webm"}
-
-
-def media_directory() -> Path:
-    settings = get_settings()
-    path = Path(settings.media_dir) if settings.media_dir else Path(__file__).resolve().parents[2] / "var" / "media"
-    path.mkdir(parents=True, exist_ok=True)
-    return path.resolve()
 
 
 def valid_media_signature(extension: str, prefix: bytes) -> bool:
@@ -100,6 +94,7 @@ async def _save_uploaded_media(
             uploaded_by=actor.id,
             content_type=_MEDIA_TYPES[final_extension],
             size_bytes=size,
+            transcode_status="pending",
         )
         db.add(asset)
         await db.flush()
@@ -159,22 +154,30 @@ async def upload_superadmin_media(
 
 
 @router.get("/media/{filename}")
-async def serve_media(filename: str, db: AsyncSession = Depends(get_db)):
+async def serve_media(
+    filename: str,
+    v: str | None = Query(default=None, max_length=48),
+    db: AsyncSession = Depends(get_db),
+):
     if not _FILENAME.fullmatch(filename):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media tidak ditemukan")
-    asset = await db.scalar(select(MediaAsset.filename).where(MediaAsset.filename == filename))
-    if not asset:
+    asset = await db.scalar(select(MediaAsset).where(MediaAsset.filename == filename))
+    if asset is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media tidak ditemukan")
-    path = media_directory() / filename
+    playback_filename = asset.playback_filename or asset.filename
+    cache_headers = {"Cache-Control": "no-store"}
+    if asset.transcode_status == "ready" and v == playback_filename:
+        cache_headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    path = media_directory() / playback_filename
     if path.is_file():
         return FileResponse(
             path,
             media_type=_MEDIA_TYPES[path.suffix],
-            headers={"Cache-Control": "public, max-age=31536000, immutable"},
+            headers=cache_headers,
         )
     if get_settings().s3_enabled:
         return RedirectResponse(
-            url=presign_s3_get_url(filename),
+            url=presign_s3_get_url(playback_filename),
             status_code=status.HTTP_307_TEMPORARY_REDIRECT,
             headers={"Cache-Control": "private, no-store"},
         )

@@ -269,13 +269,6 @@ function TvContent({ branchCode }: { branchCode: string }) {
   const youtubeVideoId = getYouTubeVideoId(videoUrl);
   const videoError = failedVideoUrl === videoUrl ? "Video tidak dapat diputar. Periksa file video di Superadmin." : null;
 
-  useEffect(() => {
-    if (videoElRef.current) {
-      videoElRef.current.muted = true;
-      videoElRef.current.defaultMuted = true;
-    }
-  }, [rightPanelMode]);
-
   const toggleFullscreen = async () => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
@@ -295,6 +288,7 @@ function TvContent({ branchCode }: { branchCode: string }) {
   const hasVideo = Boolean(display?.tv_video.enabled && videoUrl);
 
   const canShowSecondPhase = hasChartHistory || hasLmReiPrices;
+  const showChartSlide = rightPanelMode === "chart" && hasChartHistory;
 
   useEffect(() => {
     if (!canShowSecondPhase) {
@@ -309,13 +303,18 @@ function TvContent({ branchCode }: { branchCode: string }) {
   }, [canShowSecondPhase, rightPanelMode]);
 
   useEffect(() => {
-    if (rightPanelMode === "video" && videoElRef.current) {
-      videoElRef.current.currentTime = 0;
-      void videoElRef.current.play().catch(() => {});
+    const video = videoElRef.current;
+    if (!video) return;
+    video.muted = true;
+    video.defaultMuted = true;
+    if (showChartSlide) {
+      video.pause();
+    } else if (rightPanelMode === "video") {
+      video.currentTime = 0;
+      void video.play().catch(() => {});
     }
-  }, [rightPanelMode]);
+  }, [rightPanelMode, showChartSlide]);
 
-  const showChartSlide = rightPanelMode === "chart" && hasChartHistory;
   const activeBottomTab: "karat" | "lm_rei" = rightPanelMode === "chart" && hasLmReiPrices ? "lm_rei" : "karat";
 
   const goldTables = display?.gold_prices ? Object.entries(display.gold_prices.tabel) : [];
@@ -647,7 +646,7 @@ function TvContent({ branchCode }: { branchCode: string }) {
                             muted
                             loop={!canShowSecondPhase}
                             playsInline
-                            preload="auto"
+                            preload="metadata"
                             onCanPlay={(event) => {
                               const el = event.currentTarget;
                               el.muted = true;

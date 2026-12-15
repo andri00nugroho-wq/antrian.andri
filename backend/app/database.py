@@ -40,7 +40,8 @@ engine_kwargs: dict = {"pool_pre_ping": True}
 if settings.database_url.startswith("sqlite"):
     engine_kwargs["connect_args"] = _connect_args
 else:
-    engine_kwargs.update(pool_size=8, max_overflow=8, pool_recycle=1800)
+    # Bound per-process pools so API and background workers stay below the PostgreSQL cap.
+    engine_kwargs.update(pool_size=2, max_overflow=2, pool_recycle=1800)
     if _connect_args:
         engine_kwargs["connect_args"] = _connect_args
 

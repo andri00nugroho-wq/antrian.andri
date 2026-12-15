@@ -1,3 +1,4 @@
+import re
 import secrets
 import uuid
 from datetime import date, datetime, timedelta
@@ -15,6 +16,7 @@ from ..models import (
     Branch,
     Counter,
     DeliveryStatus,
+    MediaAsset,
     MessageDirection,
     Service,
     Ticket,
@@ -375,6 +377,13 @@ async def get_display_payload(db: AsyncSession, branch: Branch) -> dict:
         next_ticket = result.scalar_one_or_none()
         if next_ticket:
             next_tickets.append(next_ticket)
+    tv_video_url = str(settings["tv_video_url"] or "")
+    media_match = re.fullmatch(r"/api/media/([a-f0-9]{32}\.(?:mp4|webm))", tv_video_url)
+    if media_match:
+        media_asset = await db.get(MediaAsset, media_match.group(1))
+        if media_asset:
+            playback_filename = media_asset.playback_filename or media_asset.filename
+            tv_video_url = f"{tv_video_url}?v={playback_filename}"
     return {
         "branch": {"id": branch.id, "code": branch.code, "name": branch.name, "active": branch.active},
         "serving": [
@@ -411,7 +420,7 @@ async def get_display_payload(db: AsyncSession, branch: Branch) -> dict:
         ],
         "tv_video": {
             "enabled": settings["tv_video_enabled"] is True,
-            "url": str(settings["tv_video_url"] or ""),
+            "url": tv_video_url,
             "title": str(settings["tv_video_title"] or ""),
         },
         "gold_prices": gold_prices,

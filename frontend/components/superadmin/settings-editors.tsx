@@ -332,7 +332,7 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
       setSelectedFile(null);
       setNotice({
         tone: "success",
-        message: "Video berhasil diunggah. Klik Simpan Video TV agar ditampilkan.",
+        message: "Video berhasil diunggah. Optimasi berjalan di latar belakang; simpan sekarang, TV beralih otomatis setelah siap.",
       });
     } catch (err) {
       setNotice({ tone: "danger", message: errorMessage(err) });

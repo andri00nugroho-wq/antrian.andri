@@ -139,6 +139,8 @@ flowchart LR
 
 1. Siapkan file `.env` di root proyek dan isi variabel wajib (`POSTGRES_PASSWORD`, `SECRET_KEY`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `SITE_ADDRESS`, `PUBLIC_BASE_URL`, `MONITOR_CS_*`, `IONBIT_API_*` / `CRM_API_*`, `REI_BRANCH_API_*`, serta `DIAL_*` jika menggunakan WhatsApp).
 
+   > Video TV MP4/WebM dioptimalkan di background oleh layanan `media-worker` (dibatasi 0,5 CPU dan 256 MB RAM, maksimal 1080p). File asli tetap disimpan sebagai cadangan. Storage S3 opsional; isi variabel `S3_*` di `.env` agar file video disajikan langsung dari object storage.
+
    > **Catatan Testing Lokal Docker:** Kosongkan `NEXT_PUBLIC_TRACKING_BASE_URL` dan `TRACKING_HOSTS` agar akses ke `http://localhost:<HTTP_PORT>` tidak diblokir `404` oleh `frontend/proxy.ts`. Untuk menerima event Monitor-CS di lokal tanpa URL HTTPS publik, aktifkan `MONITOR_CS_POLL_ENABLED=true`.
 
 2. Jalankan seluruh layanan:
