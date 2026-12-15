@@ -50,6 +50,21 @@ function TvContent({ branchCode }: { branchCode: string }) {
   const speechQueueRef = useRef<CalledTicket[]>([]);
   const isSpeakingRef = useRef(false);
   const videoElRef = useRef<HTMLVideoElement>(null);
+  const [videoClientId, setVideoClientId] = useState("");
+  const [videoTurnGranted, setVideoTurnGranted] = useState(false);
+  const [videoTurnPosition, setVideoTurnPosition] = useState(0);
+  const [videoTurnStatus, setVideoTurnStatus] = useState<"checking" | "waiting" | "playing" | "unavailable">("checking");
+  const [videoTurnExpired, setVideoTurnExpired] = useState(false);
+
+  useEffect(() => {
+    setVideoClientId(window.crypto.randomUUID());
+  }, []);
+
+  useEffect(() => {
+    if (!videoTurnExpired) return;
+    const timer = window.setTimeout(() => setVideoTurnExpired(false), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [videoTurnExpired]);
 
   const loadDisplay = useCallback(async (background = false) => {
     if (!background) setLoading(true);
@@ -286,6 +301,81 @@ function TvContent({ branchCode }: { branchCode: string }) {
   const hasChartHistory = Boolean(display?.gold_price_history?.length);
   const hasLmReiPrices = Boolean(display?.lm_rei_prices?.items?.length);
   const hasVideo = Boolean(display?.tv_video.enabled && videoUrl);
+  const shouldRequestVideoTurn = Boolean(
+    hasVideo && !videoError && rightPanelMode === "video" && videoClientId && !videoTurnExpired,
+  );
+  const canPlayVideo = shouldRequestVideoTurn && videoTurnGranted;
+
+  const releaseVideoTurn = useCallback(() => {
+    setVideoTurnGranted(false);
+    setVideoTurnStatus("waiting");
+    if (!videoClientId) return;
+    void api.tvVideoPlayback(branchCode, videoClientId, "release").catch((releaseError: unknown) => {
+      console.error("Gagal melepas giliran video TV", releaseError);
+      setVideoTurnStatus("unavailable");
+    });
+  }, [branchCode, videoClientId]);
+
+  useEffect(() => {
+    if (!shouldRequestVideoTurn || !videoClientId) {
+      setVideoTurnGranted(false);
+      return;
+    }
+
+    let active = true;
+    let timer: number | null = null;
+    let youtubeSlotTimer: number | null = null;
+    let inFlight: Promise<{ granted: boolean; position: number }> | null = null;
+    let wasGranted = false;
+
+    const requestTurn = async () => {
+      inFlight = api.tvVideoPlayback(branchCode, videoClientId, "acquire");
+      try {
+        const lease = await inFlight;
+        if (!active) return;
+        if (lease.granted && youtubeVideoId && !wasGranted) {
+          youtubeSlotTimer = window.setTimeout(() => {
+            setVideoTurnExpired(true);
+            setVideoTurnGranted(false);
+            setVideoTurnStatus("waiting");
+          }, 5 * 60 * 1000);
+        } else if (!lease.granted && youtubeSlotTimer !== null) {
+          window.clearTimeout(youtubeSlotTimer);
+          youtubeSlotTimer = null;
+        }
+        wasGranted = lease.granted;
+        setVideoTurnGranted(lease.granted);
+        setVideoTurnPosition(lease.position);
+        setVideoTurnStatus(lease.granted ? "playing" : "waiting");
+      } catch {
+        if (active) {
+          wasGranted = false;
+          if (youtubeSlotTimer !== null) window.clearTimeout(youtubeSlotTimer);
+          youtubeSlotTimer = null;
+          setVideoTurnGranted(false);
+          setVideoTurnStatus("unavailable");
+        }
+      } finally {
+        inFlight = null;
+        if (active) timer = window.setTimeout(requestTurn, 10_000);
+      }
+    };
+
+    void requestTurn();
+    return () => {
+      active = false;
+      if (timer !== null) window.clearTimeout(timer);
+      if (youtubeSlotTimer !== null) window.clearTimeout(youtubeSlotTimer);
+      void (async () => {
+        if (inFlight) await inFlight.catch(() => undefined);
+        try {
+          await api.tvVideoPlayback(branchCode, videoClientId, "release");
+        } catch (releaseError) {
+          console.error("Gagal melepas giliran video TV saat menutup tampilan", releaseError);
+        }
+      })();
+    };
+  }, [branchCode, videoClientId, shouldRequestVideoTurn, youtubeVideoId, releaseVideoTurn]);
 
   const canShowSecondPhase = hasChartHistory || hasLmReiPrices;
   const showChartSlide = rightPanelMode === "chart" && hasChartHistory;
@@ -626,6 +716,14 @@ function TvContent({ branchCode }: { branchCode: string }) {
                           <div className="flex h-full w-full items-center justify-center px-6 text-center text-sm font-bold text-amber-200" role="status">
                             {videoError}
                           </div>
+                        ) : !canPlayVideo ? (
+                          <div className="flex h-full w-full items-center justify-center px-6 text-center text-sm font-semibold text-[#eceafe]" role="status">
+                            {videoTurnStatus === "unavailable"
+                              ? "Pengatur giliran video tidak tersedia. Video dijeda."
+                              : videoTurnStatus === "checking"
+                                ? "Memeriksa giliran video..."
+                                : `Video sedang diputar di TV lain. Menunggu giliran${videoTurnPosition > 0 ? ` (${videoTurnPosition})` : ""}.`}
+                          </div>
                         ) : youtubeVideoId ? (
                           showChartSlide ? null : (
                             <iframe
@@ -644,7 +742,6 @@ function TvContent({ branchCode }: { branchCode: string }) {
                             src={mediaUrl(videoUrl)}
                             autoPlay
                             muted
-                            loop={!canShowSecondPhase}
                             playsInline
                             preload="metadata"
                             onCanPlay={(event) => {
@@ -660,11 +757,7 @@ function TvContent({ branchCode }: { branchCode: string }) {
                                 setRightPanelMode("chart");
                                 return;
                               }
-                              const el = videoElRef.current;
-                              if (el) {
-                                el.currentTime = 0;
-                                void el.play().catch(() => {});
-                              }
+                              releaseVideoTurn();
                             }}
                             id={`tv-video-${videoUrl}`}
                             className="h-full w-full bg-[#120729] object-contain"

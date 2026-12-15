@@ -39,6 +39,7 @@ import {
 } from "@/components/admin/admin-shell";
 import { api } from "@/lib/api";
 import { errorMessage, formatBranchDisplayName, formatDate, formatDateTime, formatTime } from "@/lib/format";
+import { useQueueSocket } from "@/lib/ws";
 import type {
   AdminDashboard,
   AdminStaff,
@@ -75,9 +76,24 @@ export function CustomersSection({ branch }: { branch?: BranchIdentity | null })
     [search],
   );
 
+  useQueueSocket(
+    branch?.code ? `display.${branch.code}` : null,
+    (message) => {
+      if (!["connected", "pong"].includes(message.event)) {
+        void resource.reload(true);
+      }
+    },
+    { pollInterval: 60000, fallback: () => resource.reload(true) },
+  );
+
   useEffect(() => {
-    const timer = window.setInterval(() => void resource.reload(true), 60000);
-    return () => window.clearInterval(timer);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void resource.reload(true);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
   }, [resource.reload]);
 
   const allCustomerTickets = (resource.data?.items ?? []).filter((ticket) => {

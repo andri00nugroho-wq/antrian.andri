@@ -14,6 +14,32 @@ from app.models import MediaAsset
 from app.services import media_transcoder
 
 
+@pytest.mark.asyncio
+async def test_ffmpeg_uses_lower_bandwidth_tv_profile(tmp_path, monkeypatch) -> None:
+    command = []
+
+    class Process:
+        returncode = 0
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return b"", b""
+
+    async def create_process(*args, **_kwargs):
+        command.extend(args)
+        Path(args[-1]).write_bytes(b"optimized video")
+        return Process()
+
+    monkeypatch.setattr(media_transcoder.asyncio, "create_subprocess_exec", create_process)
+    await media_transcoder._run_ffmpeg(tmp_path / "source.mp4", tmp_path / "optimized.mp4")
+
+    assert "min(1280,iw)" in command[command.index("-vf") + 1]
+    assert "min(720,ih)" in command[command.index("-vf") + 1]
+    assert command[command.index("-maxrate") + 1] == "2500k"
+    assert command[command.index("-bufsize") + 1] == "5000k"
+    assert command[command.index("-crf") + 1] == "25"
+    assert command[command.index("-b:a") + 1] == "96k"
+
+
 async def _create_pending_asset(clean_db, tmp_path: Path, extension: str = ".webm") -> str:
     filename = f"{uuid.uuid4().hex}{extension}"
     (tmp_path / filename).write_bytes(b"source video")

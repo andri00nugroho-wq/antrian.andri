@@ -278,6 +278,15 @@ export const api = {
   surveyTicket: (token: string, rating: number, comment?: string) =>
     post<Ticket>(`/api/tickets/${encodeURIComponent(token)}/survey`, { rating, comment: comment || undefined }),
   display: (branch?: string) => request<DisplayData>(`/api/display${queryString({ branch })}`),
+  tvVideoPlayback: (branch: string, clientId: string, action: "acquire" | "release") =>
+    request<{ granted: boolean; position: number }>(
+      `/api/display/video-playback${queryString({ branch })}`,
+      {
+        method: "POST",
+        body: JSON.stringify({ client_id: clientId, action }),
+      },
+      7000,
+    ),
   displayTtsUrl: (text: string) => `${API_BASE}/api/display/tts${queryString({ text })}`,
   lmReiPrices: (refresh = false) =>
     request<import("./types").LmReiPriceList>(`/api/prices/lm-rei${queryString({ refresh: refresh ? "true" : undefined })}`),

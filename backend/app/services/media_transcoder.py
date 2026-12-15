@@ -49,7 +49,7 @@ async def _download_s3_file(filename: str, destination: Path) -> None:
 
 async def _run_ffmpeg(source: Path, destination: Path) -> None:
     scale_filter = (
-        "scale=w='min(1920,iw)':h='min(1080,ih)':"
+        "scale=w='min(1280,iw)':h='min(720,ih)':"
         "force_original_aspect_ratio=decrease:force_divisible_by=2"
     )
     process = await asyncio.create_subprocess_exec(
@@ -76,13 +76,17 @@ async def _run_ffmpeg(source: Path, destination: Path) -> None:
         "-preset",
         "veryfast",
         "-crf",
-        "23",
+        "25",
+        "-maxrate",
+        "2500k",
+        "-bufsize",
+        "5000k",
         "-pix_fmt",
         "yuv420p",
         "-c:a",
         "aac",
         "-b:a",
-        "128k",
+        "96k",
         "-threads",
         "1",
         "-filter_threads",

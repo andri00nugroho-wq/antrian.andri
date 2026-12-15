@@ -5,7 +5,7 @@ import { faListOl } from "@fortawesome/free-solid-svg-icons/faListOl";
 import { faTriangleExclamation } from "@fortawesome/free-solid-svg-icons/faTriangleExclamation";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { fetchDisplay, type DisplayRead } from "../lib/display";
+import { fetchDisplay, getDisplayWebSocketUrl, type DisplayRead } from "../lib/display";
 
 const timeFormatter = new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit" });
 
@@ -16,11 +16,12 @@ function formatTime(value: string | null) {
 }
 
 interface QueueSummaryWidgetProps {
+  branchCode?: string;
   refreshIntervalMs?: number;
   className?: string;
 }
 
-export function QueueSummaryWidget({ refreshIntervalMs = 10_000, className = "" }: QueueSummaryWidgetProps) {
+export function QueueSummaryWidget({ branchCode, refreshIntervalMs = 10_000, className = "" }: QueueSummaryWidgetProps) {
   const [data, setData] = useState<DisplayRead | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -53,14 +54,134 @@ export function QueueSummaryWidget({ refreshIntervalMs = 10_000, className = "" 
     }
   }, []);
 
+  const resolvedBranchCode = (branchCode ?? data?.branch?.code ?? import.meta.env.VITE_BRANCH_CODE ?? "PUSAT").trim() || "PUSAT";
+
   useEffect(() => {
     void load();
-    const interval = refreshIntervalMs > 0 ? window.setInterval(() => void load(), refreshIntervalMs) : undefined;
+  }, [load]);
+
+  useEffect(() => {
+    let disposed = false;
+    let connected = false;
+    let socket: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    let heartbeatTimer: number | null = null;
+    let pollTimer: number | null = null;
+    let attempts = 0;
+
+    const clearTimers = () => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      if (heartbeatTimer !== null) {
+        window.clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    };
+
+    const scheduleReconnect = () => {
+      if (disposed || reconnectTimer !== null) return;
+      const delay = Math.min(30_000, 1000 * 2 ** attempts) + Math.floor(Math.random() * 600);
+      attempts = Math.min(attempts + 1, 6);
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = null;
+        connect();
+      }, delay);
+    };
+
+    const connect = () => {
+      if (disposed) return;
+      try {
+        socket = new WebSocket(getDisplayWebSocketUrl(resolvedBranchCode));
+      } catch {
+        scheduleReconnect();
+        return;
+      }
+
+      socket.onopen = () => {
+        if (disposed) {
+          socket?.close();
+          return;
+        }
+        connected = true;
+        attempts = 0;
+        heartbeatTimer = window.setInterval(() => {
+          if (socket?.readyState === WebSocket.OPEN) {
+            socket.send("ping");
+          }
+        }, 15_000);
+      };
+
+      socket.onmessage = (event) => {
+        if (disposed) return;
+        try {
+          const parsed = JSON.parse(String(event.data)) as { event?: string; data?: Partial<DisplayRead> };
+          if (!parsed.event || parsed.event === "connected" || parsed.event === "pong") return;
+          if (
+            parsed.data &&
+            Array.isArray(parsed.data.called) &&
+            Array.isArray(parsed.data.next) &&
+            Array.isArray(parsed.data.services)
+          ) {
+            hasDataRef.current = true;
+            setData(parsed.data as DisplayRead);
+            setError(null);
+            setLoading(false);
+          } else {
+            void load();
+          }
+        } catch {
+          void load();
+        }
+      };
+
+      socket.onerror = () => {
+        socket?.close();
+      };
+
+      socket.onclose = () => {
+        connected = false;
+        if (heartbeatTimer !== null) {
+          window.clearInterval(heartbeatTimer);
+          heartbeatTimer = null;
+        }
+        socket = null;
+        scheduleReconnect();
+      };
+    };
+
+    connect();
+    if (refreshIntervalMs > 0) {
+      pollTimer = window.setInterval(() => {
+        if (!connected) void load();
+      }, Math.max(refreshIntervalMs, 3000));
+    }
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible" && !connected) {
+        void load();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     return () => {
-      if (interval) window.clearInterval(interval);
+      disposed = true;
+      connected = false;
+      clearTimers();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      if (socket) {
+        socket.onclose = null;
+        socket.onerror = null;
+        socket.close();
+      }
       controllerRef.current?.abort();
     };
-  }, [load, refreshIntervalMs]);
+  }, [load, refreshIntervalMs, resolvedBranchCode]);
 
   const status = error ? (data ? "Data terakhir" : "Terputus") : loading && !data ? "Memuat" : "Live";
   const statusClass = error

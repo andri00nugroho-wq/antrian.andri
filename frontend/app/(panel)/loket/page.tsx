@@ -174,13 +174,28 @@ function CounterPanel({ session, onLogout }: { session: User; onLogout: () => vo
     if (session.role !== "admin" || counterId) void loadDashboard();
   }, [loadDashboard, session.role, counterId]);
 
+  const activeTicketRef = useRef<{ id: Ticket["id"]; status: Ticket["status"] } | null>(null);
+  const checkCrmStatusRef = useRef<((ticketId: Ticket["id"], manual?: boolean) => Promise<void>) | null>(null);
+
   const socketStatus = useQueueSocket(
     dashboard ? `counter.${dashboard.counter.id}` : null,
-    (message) => { if (!["connected", "pong"].includes(message.event)) void loadDashboard(true); },
+    (message) => {
+      if (!["connected", "pong"].includes(message.event)) {
+        void loadDashboard(true);
+        if (activeTicketRef.current?.status === "serving") {
+          void checkCrmStatusRef.current?.(activeTicketRef.current.id);
+        }
+      }
+    },
     {
       getToken: () => dashboard ? api.realtimeTicket(`counter.${dashboard.counter.id}`).then((result) => result.ticket) : Promise.resolve(null),
       pollInterval: 8000,
-      fallback: () => loadDashboard(true),
+      fallback: () => {
+        void loadDashboard(true);
+        if (activeTicketRef.current?.status === "serving") {
+          void checkCrmStatusRef.current?.(activeTicketRef.current.id);
+        }
+      },
     },
   );
   const connectionStatus =
@@ -239,6 +254,7 @@ function CounterPanel({ session, onLogout }: { session: User; onLogout: () => vo
 
   const active = dashboard?.active_ticket ?? null;
   const activeStatus = active?.status;
+  activeTicketRef.current = active ? { id: active.id, status: active.status } : null;
   const isPriceInquiry = Boolean(active?.service?.name?.toLowerCase().includes("tanya harga"));
   const [crmStatus, setCrmStatus] = useState<CrmTicketStatus | null>(null);
   const [crmChecking, setCrmChecking] = useState(false);
@@ -259,6 +275,7 @@ function CounterPanel({ session, onLogout }: { session: User; onLogout: () => vo
       if (manual) setCrmChecking(false);
     }
   }, [loadDashboard]);
+  checkCrmStatusRef.current = checkCrmStatus;
 
   useEffect(() => {
     if (activeStatus !== "serving" || !active?.id) {
@@ -266,10 +283,6 @@ function CounterPanel({ session, onLogout }: { session: User; onLogout: () => vo
       return;
     }
     void checkCrmStatus(active.id);
-    const timer = setInterval(() => {
-      void checkCrmStatus(active.id);
-    }, 8000);
-    return () => clearInterval(timer);
   }, [activeStatus, active?.id, checkCrmStatus]);
 
   return (

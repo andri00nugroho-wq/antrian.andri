@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 
 const CURRENT_BUILD_ID = process.env.NEXT_PUBLIC_BUILD_ID ?? "dev";
-const CHECK_INTERVAL_MS = 60_000;
+const MIN_CHECK_GAP_MS = 30_000;
 
 export function BuildVersionWatcher() {
   useEffect(() => {
@@ -13,11 +13,15 @@ export function BuildVersionWatcher() {
 
     let cancelled = false;
     let reloading = false;
+    let lastCheckedAt = 0;
 
     const checkVersion = async () => {
       if (cancelled || reloading) return;
+      const now = Date.now();
+      if (now - lastCheckedAt < MIN_CHECK_GAP_MS) return;
+      lastCheckedAt = now;
       try {
-        const res = await fetch(`/build-id?t=${Date.now()}`, {
+        const res = await fetch(`/build-id?t=${now}`, {
           cache: "no-store",
           headers: { "Cache-Control": "no-cache" },
         });
@@ -32,22 +36,19 @@ export function BuildVersionWatcher() {
       }
     };
 
-    const timer = window.setInterval(() => {
-      void checkVersion();
-    }, CHECK_INTERVAL_MS);
-
     const onFocusOrOnline = () => {
       if (document.visibilityState === "visible") {
         void checkVersion();
       }
     };
 
+    window.addEventListener("focus", onFocusOrOnline);
     window.addEventListener("online", onFocusOrOnline);
     document.addEventListener("visibilitychange", onFocusOrOnline);
 
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocusOrOnline);
       window.removeEventListener("online", onFocusOrOnline);
       document.removeEventListener("visibilitychange", onFocusOrOnline);
     };

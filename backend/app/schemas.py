@@ -397,6 +397,16 @@ class TvVideoConfig(BaseModel):
     title: str = ""
 
 
+class TvVideoPlaybackLeaseRequest(BaseModel):
+    client_id: uuid.UUID
+    action: Literal["acquire", "release"] = "acquire"
+
+
+class TvVideoPlaybackLeaseRead(BaseModel):
+    granted: bool
+    position: int = 0
+
+
 class GoldPriceRow(BaseModel):
     model_config = ConfigDict(extra="allow")
 

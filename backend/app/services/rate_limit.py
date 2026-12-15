@@ -44,6 +44,7 @@ _POLICIES = (
     RatePolicy("tickets", 180, 60),
     RatePolicy("public", 120, 60),
 )
+_TV_VIDEO_POLICY = RatePolicy("tv-video-playback", 1800, 60)
 
 
 def _is_trusted_proxy(host: str) -> bool:
@@ -70,6 +71,8 @@ def client_ip(request: Request | WebSocket) -> str:
 
 
 def policy_for(method: str, path: str) -> RatePolicy | None:
+    if method == "POST" and path == "/api/display/video-playback":
+        return _TV_VIDEO_POLICY
     if method == "GET" and path == "/api/kiosk/qr":
         return _POLICIES[0]
     if method == "POST" and path == "/api/kiosk/tickets":

@@ -3,15 +3,17 @@ from functools import lru_cache
 from io import BytesIO
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...database import get_db
 from ...models import User
-from ...schemas import DisplayRead
+from ...schemas import DisplayRead, TvVideoPlaybackLeaseRead, TvVideoPlaybackLeaseRequest
 from ...security import get_current_user, resolve_user_branch
 from ...services.lm_rei_prices import get_lm_rei_chart_history, get_lm_rei_prices
 from ...services.queue_service import get_display_payload
 from ...services.realtime import hub
+from ...services.video_playback import update_video_playback_lease
 
 router = APIRouter(prefix="/display", tags=["Display"])
 
@@ -55,6 +57,34 @@ async def display(
         except Exception:
             pass
     return payload
+
+
+@router.post("/video-playback", response_model=TvVideoPlaybackLeaseRead)
+async def tv_video_playback(
+    payload: TvVideoPlaybackLeaseRequest,
+    branch: str | None = Query(default=None, min_length=2, max_length=24),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> TvVideoPlaybackLeaseRead:
+    await resolve_user_branch(db, user, branch)
+    if hub.redis is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Pengatur giliran video belum tersedia",
+        )
+    try:
+        lease = await update_video_playback_lease(
+            hub.redis,
+            user_id=user.id,
+            client_id=payload.client_id,
+            release=payload.action == "release",
+        )
+    except RedisError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Pengatur giliran video sementara tidak tersedia",
+        ) from exc
+    return TvVideoPlaybackLeaseRead(granted=lease.granted, position=lease.position)
 
 
 @router.get("/tts")

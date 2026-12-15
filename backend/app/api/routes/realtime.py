@@ -4,13 +4,14 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, status
+from sqlalchemy import inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...config import get_settings
 from ...database import SessionLocal, get_db
 from ...models import Branch, Counter, User, UserRole
 from ...schemas import WebSocketTicketRequest, WebSocketTicketResponse
-from ...security import get_counter_user
+from ...security import build_monitor_cs_user, get_counter_user
 from ...services.rate_limit import check_rate_limit, client_ip
 from ...services.realtime import hub
 
@@ -47,6 +48,14 @@ async def counter_user_for_channel(channel: str, token: str | None) -> User | No
         user_id = uuid.UUID(payload["sub"])
     except (jwt.PyJWTError, KeyError, ValueError):
         return None
+    if payload.get("source") == "monitor_cs":
+        user = build_monitor_cs_user(payload)
+        if not user:
+            return None
+        async with SessionLocal() as db:
+            if can_access_counter(user, channel) and await counter_belongs_to_user(db, user, channel):
+                return user
+        return None
     async with SessionLocal() as db:
         user = await db.get(User, user_id)
         if not user or not user.active or user.login_blocked:
@@ -56,8 +65,14 @@ async def counter_user_for_channel(channel: str, token: str | None) -> User | No
     return None
 
 
-async def counter_user_is_authorized(user_id: uuid.UUID, channel: str) -> bool:
+async def counter_user_is_authorized(counter_user: User | uuid.UUID, channel: str) -> bool:
     async with SessionLocal() as db:
+        if not isinstance(counter_user, uuid.UUID) and inspect(counter_user).transient:
+            return bool(
+                can_access_counter(counter_user, channel)
+                and await counter_belongs_to_user(db, counter_user, channel)
+            )
+        user_id = counter_user if isinstance(counter_user, uuid.UUID) else counter_user.id
         user = await db.get(User, user_id)
         return bool(
             user
@@ -78,15 +93,27 @@ async def create_websocket_ticket(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Akses kanal ditolak")
     now = datetime.now(UTC)
     expires_in = 30
+    claims: dict[str, object] = {
+        "sub": str(user.id),
+        "purpose": "websocket",
+        "channel": payload.channel,
+        "jti": uuid.uuid4().hex,
+        "iat": now,
+        "exp": now + timedelta(seconds=expires_in),
+    }
+    if inspect(user).transient:
+        claims.update(
+            {
+                "source": "monitor_cs",
+                "role": user.role.value,
+                "branch_id": str(user.branch_id) if user.branch_id else None,
+                "counter_id": str(user.counter_id) if user.counter_id else None,
+                "name": user.name,
+                "email": user.email,
+            }
+        )
     ticket = jwt.encode(
-        {
-            "sub": str(user.id),
-            "purpose": "websocket",
-            "channel": payload.channel,
-            "jti": uuid.uuid4().hex,
-            "iat": now,
-            "exp": now + timedelta(seconds=expires_in),
-        },
+        claims,
         get_settings().jwt_secret,
         algorithm="HS256",
     )
@@ -125,7 +152,7 @@ async def websocket_channel(channel: str, websocket: WebSocket, token: str | Non
             try:
                 message = await asyncio.wait_for(websocket.receive_text(), timeout=15)
             except TimeoutError:
-                if counter_user and not await counter_user_is_authorized(counter_user.id, channel):
+                if counter_user and not await counter_user_is_authorized(counter_user, channel):
                     await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
                     return
                 await websocket.send_json({"event": "pong"})

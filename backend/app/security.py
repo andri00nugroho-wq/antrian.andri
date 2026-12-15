@@ -50,6 +50,38 @@ def create_access_token(user: User, *, source: str = "local") -> str:
     return jwt.encode(payload, settings.jwt_secret, algorithm="HS256")
 
 
+def build_monitor_cs_user(payload: dict[str, Any], *, branch: Branch | None = None) -> User | None:
+    """Reconstruct a transient User from Monitor-CS JWT claims without DB persistence."""
+    try:
+        user_id = uuid.UUID(payload["sub"])
+        role = UserRole(str(payload["role"]))
+        branch_id = uuid.UUID(payload["branch_id"]) if payload.get("branch_id") else None
+        counter_id = uuid.UUID(payload["counter_id"]) if payload.get("counter_id") else None
+    except (KeyError, ValueError):
+        return None
+    if role == UserRole.SUPERADMIN:
+        return None
+    now = datetime.now(UTC)
+    user = User(
+        id=user_id,
+        branch_id=branch_id,
+        counter_id=counter_id,
+        name=str(payload.get("name") or "Petugas CS")[:120],
+        email=str(payload.get("email") or f"mcs-{user_id}@monitor-cs.local")[:255],
+        password_hash="",
+        role=role,
+        active=True,
+        login_blocked=False,
+        login_failed_attempts=0,
+        password_change_count=0,
+        created_at=now,
+        updated_at=now,
+    )
+    make_transient(user)
+    user.branch = branch
+    return user
+
+
 async def get_current_user(
     token: str | None = Depends(oauth2_scheme),
     db: AsyncSession = Depends(get_db),
@@ -67,32 +99,15 @@ async def get_current_user(
     except (jwt.PyJWTError, KeyError, ValueError):
         raise unauthorized from None
     if payload.get("source") == "monitor_cs":
+        branch_id_raw = payload.get("branch_id")
         try:
-            role = UserRole(str(payload["role"]))
-            branch_id = uuid.UUID(payload["branch_id"]) if payload.get("branch_id") else None
-            counter_id = uuid.UUID(payload["counter_id"]) if payload.get("counter_id") else None
-        except (KeyError, ValueError):
+            branch_id = uuid.UUID(branch_id_raw) if branch_id_raw else None
+        except ValueError:
             raise unauthorized from None
-        if role == UserRole.SUPERADMIN:
-            raise unauthorized
         branch = await db.get(Branch, branch_id) if branch_id else None
-        user = User(
-            id=user_id,
-            branch_id=branch_id,
-            counter_id=counter_id,
-            name=str(payload.get("name") or "Petugas CS")[:120],
-            email=str(payload.get("email") or f"mcs-{user_id}@monitor-cs.local")[:255],
-            password_hash="",
-            role=role,
-            active=True,
-            login_blocked=False,
-            login_failed_attempts=0,
-            password_change_count=0,
-            created_at=datetime.now(UTC),
-            updated_at=datetime.now(UTC),
-        )
-        make_transient(user)
-        user.branch = branch
+        user = build_monitor_cs_user(payload, branch=branch)
+        if not user:
+            raise unauthorized
         return user
     result = await db.execute(select(User).options(selectinload(User.branch)).where(User.id == user_id))
     user = result.scalar_one_or_none()

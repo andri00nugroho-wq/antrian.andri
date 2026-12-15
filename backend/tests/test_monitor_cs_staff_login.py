@@ -163,3 +163,88 @@ async def test_staff_login_propagates_monitor_cs_errors(
         json={"username": "cs.salah", "pin": "000000"},
     )
     assert res.status_code == expected_status
+
+
+@pytest.mark.asyncio
+async def test_monitor_cs_staff_can_authorize_counter_websocket(client, clean_db, monkeypatch) -> None:
+    from app.api.routes.realtime import counter_user_for_channel, counter_user_is_authorized
+
+    _configure_monitor_cs(monkeypatch)
+    staff_uuid = str(uuid.uuid4())
+
+    async with SessionLocal() as db:
+        branch = Branch(
+            code="CENGKARENG",
+            name="RAJA EMAS - CENGKARENG",
+            gold_karat_region="jawa",
+            gold_buyback_region="jawa",
+            active=True,
+        )
+        db.add(branch)
+        await db.flush()
+        counter1 = Counter(branch_id=branch.id, name="Counter 1", active=True)
+        counter2 = Counter(branch_id=branch.id, name="Counter 2", active=True)
+        db.add_all([counter1, counter2])
+        await db.flush()
+        db.add(
+            Setting(
+                key=monitor_cs._MONITOR_COUNTERS_KEY,
+                value={
+                    "by_local_id": {
+                        str(counter1.id): {
+                            "ext_counter_id": str(uuid.uuid4()),
+                            "local_counter_id": str(counter1.id),
+                            "branch_id": str(branch.id),
+                            "staff_id": staff_uuid,
+                            "staff_name": "CS SATU",
+                        }
+                    }
+                },
+            )
+        )
+        await db.commit()
+        c1_id = counter1.id
+        c2_id = counter2.id
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            return httpx.Response(
+                200,
+                json={
+                    "valid": True,
+                    "staff": {"id": staff_uuid, "username": "cs.cengkareng", "name": "CS SATU", "role": "cs"},
+                    "branch": {"id": str(uuid.uuid4()), "code": "CENGKARENG", "name": "RAJA EMAS - CENGKARENG"},
+                },
+            )
+
+    monkeypatch.setattr(monitor_cs.httpx, "AsyncClient", FakeAsyncClient)
+
+    login_res = await client.post(
+        "/api/auth/staff-login",
+        json={"username": "cs.cengkareng", "pin": "654321", "branch": "CENGKARENG"},
+    )
+    assert login_res.status_code == 200
+    access_token = login_res.json()["access_token"]
+
+    ticket_res = await client.post(
+        "/api/realtime/ticket",
+        json={"channel": f"counter.{c1_id}"},
+        headers={"Authorization": f"Bearer {access_token}"},
+    )
+    assert ticket_res.status_code == 200, ticket_res.text
+    ws_ticket = ticket_res.json()["ticket"]
+
+    ws_user = await counter_user_for_channel(f"counter.{c1_id}", ws_ticket)
+    assert ws_user is not None
+    assert str(ws_user.id) == staff_uuid
+    assert await counter_user_is_authorized(ws_user, f"counter.{c1_id}") is True
+    assert await counter_user_for_channel(f"counter.{c2_id}", ws_ticket) is None

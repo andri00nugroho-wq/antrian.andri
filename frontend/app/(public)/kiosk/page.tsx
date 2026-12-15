@@ -664,12 +664,12 @@ function KioskContent({ branchCode }: { branchCode: string }) {
               </p>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3">
               <button
                 type="button"
                 disabled={printing}
                 onClick={handlePrintTicket}
-                className="inline-flex h-14 w-full items-center justify-center gap-2 rounded-full border border-[#371f76] bg-white/70 px-7 text-lg font-semibold text-[#371f76] transition hover:bg-[#f6f6ff] disabled:opacity-50"
+                className="hidden h-14 w-full items-center justify-center gap-2 rounded-full border border-[#371f76] bg-white/70 px-7 text-lg font-semibold text-[#371f76] transition hover:bg-[#f6f6ff] disabled:opacity-50"
               >
                 <svg
                   width="20"

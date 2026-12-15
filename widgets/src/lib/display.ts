@@ -25,6 +25,10 @@ export interface DisplayService {
 }
 
 export interface DisplayRead {
+  branch?: {
+    code?: string;
+    name?: string;
+  } | null;
   called: DisplayCalled[];
   next: DisplayNext[];
   services: DisplayService[];
@@ -32,6 +36,13 @@ export interface DisplayRead {
 }
 
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/+$/, "");
+
+export function getDisplayWebSocketUrl(branchCode: string): string {
+  const explicitWs = (import.meta.env.VITE_WS_BASE_URL ?? "").replace(/\/+$/, "");
+  const base = explicitWs || apiBaseUrl || window.location.origin;
+  const wsBase = base.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:");
+  return `${wsBase}/ws/${encodeURIComponent(`display.${branchCode}`)}`;
+}
 
 export async function fetchDisplay(signal?: AbortSignal): Promise<DisplayRead> {
   const response = await fetch(`${apiBaseUrl}/api/display`, {
