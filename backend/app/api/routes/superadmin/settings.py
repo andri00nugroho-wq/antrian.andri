@@ -1,4 +1,6 @@
-from ....services.video import normalize_youtube_url
+from urllib.parse import urlsplit
+
+from ....services.video import is_youtube_host, normalize_youtube_url
 from .common import *
 
 
@@ -232,10 +234,23 @@ async def _validate_superadmin_video_url(value: str, db: AsyncSession) -> str:
     youtube_url = normalize_youtube_url(url)
     if youtube_url:
         return youtube_url
-    raise HTTPException(
-        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-        detail="Gunakan URL YouTube yang valid atau video yang sebelumnya sudah diunggah.",
-    )
+    if is_youtube_host(url):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="URL YouTube tidak valid")
+    try:
+        parsed = urlsplit(url)
+        hostname = parsed.hostname
+        _ = parsed.port
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="URL video tidak valid") from exc
+    local_host = hostname in {"localhost", "127.0.0.1", "::1"}
+    if not hostname or parsed.username or parsed.password:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="URL video tidak valid")
+    if parsed.scheme != "https" and not (parsed.scheme == "http" and local_host):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="URL video harus menggunakan HTTPS, YouTube, atau file video yang diunggah",
+        )
+    return url
 
 
 async def _build_tv_video_response(

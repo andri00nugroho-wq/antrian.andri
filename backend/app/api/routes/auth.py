@@ -50,7 +50,7 @@ async def _enforce_login_rate_limit(category: str, identifier: str, limit: int, 
 @router.post("/login", response_model=TokenResponse)
 async def login(payload: LoginRequest, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
     email = payload.email.lower()
-    ip_headers = await _enforce_login_rate_limit("login-ip", client_ip(request), 15, 300)
+    ip_headers = await _enforce_login_rate_limit("login-ip", client_ip(request), 300, 300)
     rl_headers = await _enforce_login_rate_limit("login", request_identity(request, email), 10, 300)
     merged_headers = {**ip_headers, **rl_headers}
     for header_key, header_val in merged_headers.items():
@@ -205,7 +205,7 @@ async def staff_login(
     response: Response,
     db: AsyncSession = Depends(get_db),
 ):
-    ip_headers = await _enforce_login_rate_limit("login-ip", client_ip(request), 15, 300)
+    ip_headers = await _enforce_login_rate_limit("login-ip", client_ip(request), 300, 300)
     for header_key, header_val in ip_headers.items():
         response.headers[header_key] = header_val
 

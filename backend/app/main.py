@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -33,6 +34,8 @@ from .services.branch_service import ensure_default_branch, ensure_standard_coun
 from .services.rate_limit import enforce_rate_limit, policy_for, request_device_identity
 from .services.realtime import hub
 from .services.settings_service import ensure_defaults
+
+logger = logging.getLogger(__name__)
 
 
 class RequestBodyLimitMiddleware:
@@ -152,8 +155,20 @@ async def request_guards(request: Request, call_next):
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     request_id = request.headers.get("X-Request-Id") or str(uuid.uuid4())
+    started_at = time.monotonic()
     response = await call_next(request)
+    elapsed_ms = (time.monotonic() - started_at) * 1000
     response.headers["X-Request-Id"] = request_id
+    response.headers["X-Process-Time-Ms"] = f"{elapsed_ms:.1f}"
+    if elapsed_ms >= 500:
+        logger.warning(
+            "Slow HTTP request: method=%s path=%s status=%d duration_ms=%.1f request_id=%s",
+            request.method,
+            request.url.path,
+            response.status_code,
+            elapsed_ms,
+            request_id,
+        )
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "SAMEORIGIN"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"

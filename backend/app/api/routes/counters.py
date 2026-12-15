@@ -357,7 +357,8 @@ async def finish(
     if crm.enabled and not crm.can_finish and not is_price_inquiry:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=crm.message or "Menunggu CS menyelesaikan layanan di monitor-cs.",
+            detail=crm.message
+            or "Layanan di Monitor-CS belum selesai. Selesaikan transaksi di Monitor-CS, atau gunakan 'Customer tidak jadi / Batalkan' jika transaksi dibatalkan.",
         )
     outcome = payload.transaction_outcome if payload else "transacted"
     await complete_ticket(db, ticket, outcome=outcome, actor=user)

@@ -344,8 +344,30 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
   const handleSave = async (event: FormEvent) => {
     event.preventDefault();
     const cleanUrl = url.trim();
-    if (enabled && !getYouTubeVideoId(cleanUrl) && !/^\/api\/media\/[a-f0-9]{32}\.(?:mp4|webm)$/.test(cleanUrl)) {
-      setNotice({ tone: "danger", message: "Masukkan URL YouTube yang valid jika video TV diaktifkan." });
+    const isExternalVideoUrl = (value: string): boolean => {
+      try {
+        const parsed = new URL(value);
+        const isLocal = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "::1";
+        return Boolean(
+          parsed.hostname &&
+            !parsed.username &&
+            !parsed.password &&
+            (parsed.protocol === "https:" || (parsed.protocol === "http:" && isLocal)),
+        );
+      } catch {
+        return false;
+      }
+    };
+    if (
+      enabled &&
+      !getYouTubeVideoId(cleanUrl) &&
+      !/^\/api\/media\/[a-f0-9]{32}\.(?:mp4|webm)$/.test(cleanUrl) &&
+      !isExternalVideoUrl(cleanUrl)
+    ) {
+      setNotice({
+        tone: "danger",
+        message: "Masukkan URL video HTTPS yang valid, URL YouTube, atau unggah video MP4/WebM.",
+      });
       return;
     }
     setSaving(true);
@@ -519,7 +541,12 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
           </label>
 
           <div className="space-y-2">
-            <Field label="URL video YouTube atau video yang diunggah" htmlFor="superadmin-tv-video-url" required={enabled}>
+            <Field
+              label="URL video (Upload, YouTube, atau URL MP4/WebM HTTPS)"
+              hint="Bisa diisi link video eksternal (https://...) sebagai Plan B tanpa upload."
+              htmlFor="superadmin-tv-video-url"
+              required={enabled}
+            >
               <Input
                 id="superadmin-tv-video-url"
                 value={url}

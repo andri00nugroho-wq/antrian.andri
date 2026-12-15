@@ -339,6 +339,24 @@ function TvContent({ branchCode }: { branchCode: string }) {
       // Ignore storage quota errors
     }
   };
+  const getLatestCachedVideoUrl = (excludeUrl?: string): string | null => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = window.localStorage.getItem(CACHED_VIDEOS_KEY);
+      if (!raw) return null;
+      const list = JSON.parse(raw);
+      if (!Array.isArray(list)) return null;
+      const found = list.find(
+        (item): item is string =>
+          typeof item === "string" && item.length > 0 && item !== excludeUrl && item !== failedVideoUrl,
+      );
+      return found ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const fallbackCachedVideoUrl = !canPlayVideo && !youtubeVideoId ? getLatestCachedVideoUrl(videoUrl) : null;
+  const activeVideoSrcUrl = canPlayVideo ? videoUrl : fallbackCachedVideoUrl;
   const getStaggerDelayMs = (code: string): number => {
     let hash = 0;
     for (let i = 0; i < code.length; i += 1) {
@@ -749,13 +767,13 @@ function TvContent({ branchCode }: { branchCode: string }) {
                           <div className="flex h-full w-full items-center justify-center px-6 text-center text-sm font-bold text-amber-200" role="status">
                             {videoError}
                           </div>
-                        ) : !canPlayVideo ? (
+                        ) : !canPlayVideo && !fallbackCachedVideoUrl ? (
                           <div className="flex h-full w-full items-center justify-center px-6 text-center text-sm font-semibold text-[#eceafe]" role="status">
                             {videoTurnStatus === "unavailable"
                               ? "Pengatur giliran video tidak tersedia. Video dijeda."
                               : videoTurnStatus === "checking"
                                 ? "Memeriksa giliran video..."
-                                : `Video sedang diputar di TV lain. Menunggu giliran${videoTurnPosition > 0 ? ` (${videoTurnPosition})` : ""}.`}
+                                : `Mengunduh giliran video baru. Menunggu slot${videoTurnPosition > 0 ? ` (${videoTurnPosition})` : ""}...`}
                           </div>
                         ) : youtubeVideoId ? (
                           showChartSlide ? null : (
@@ -771,8 +789,8 @@ function TvContent({ branchCode }: { branchCode: string }) {
                         ) : (
                           <video
                             ref={videoElRef}
-                            key={videoUrl}
-                            src={mediaUrl(videoUrl)}
+                            key={activeVideoSrcUrl ?? videoUrl}
+                            src={mediaUrl(activeVideoSrcUrl ?? videoUrl)}
                             autoPlay
                             muted
                             playsInline
@@ -785,14 +803,16 @@ function TvContent({ branchCode }: { branchCode: string }) {
                               }
                             }}
                             onCanPlayThrough={() => {
-                              if (!isVideoCached(videoUrl)) {
+                              if (canPlayVideo && !isVideoCached(videoUrl)) {
                                 markVideoCached(videoUrl);
                                 if (videoClientId) {
                                   void api.tvVideoPlayback(branchCode, videoClientId, "release").catch(() => {});
                                 }
                               }
                             }}
-                            onError={() => setFailedVideoUrl(videoUrl)}
+                            onError={() => {
+                              if (activeVideoSrcUrl) setFailedVideoUrl(activeVideoSrcUrl);
+                            }}
                             onEnded={(event) => {
                               if (canShowSecondPhase) {
                                 setRightPanelMode("chart");
@@ -802,7 +822,7 @@ function TvContent({ branchCode }: { branchCode: string }) {
                               el.currentTime = 0;
                               void el.play().catch(() => {});
                             }}
-                            id={`tv-video-${videoUrl}`}
+                            id={`tv-video-${activeVideoSrcUrl ?? videoUrl}`}
                             className="h-full w-full bg-[#120729] object-contain"
                           />
                         )

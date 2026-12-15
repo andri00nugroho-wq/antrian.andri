@@ -51,7 +51,13 @@ from .services.queue_service import (
     queue_metrics,
 )
 from .services.realtime import hub
-from .services.settings_service import ensure_defaults, get_setting, get_settings_map, render_template
+from .services.settings_service import (
+    ensure_defaults,
+    get_setting,
+    get_settings_map,
+    load_settings_by_branch,
+    render_template,
+)
 from .services.shortener import shorten_url
 from .services.staff_directory import (
     DEFAULT_STAFF_SHEET_URL,
@@ -543,29 +549,57 @@ async def process_postgres_fallback() -> bool:
 
 
 async def scheduler_tick() -> None:
+    started_at = asyncio.get_running_loop().time()
     async with SessionLocal() as db:
-        await ensure_defaults(db)
         await get_gold_prices(db=db)
         branches = (await db.execute(select(Branch).where(Branch.active).order_by(Branch.code))).scalars().all()
+        if not branches:
+            return
+        branch_ids = [branch.id for branch in branches]
+        settings_by_branch = await load_settings_by_branch(db, branch_ids)
         today = business_today()
         now = business_now()
-        for branch in branches:
-            called_expired = await db.execute(
-                select(Ticket)
-                .options(selectinload(Ticket.service), selectinload(Ticket.branch), selectinload(Ticket.counter))
-                .where(
-                    Ticket.branch_id == branch.id,
-                    Ticket.status == TicketStatus.CALLED,
-                    Ticket.call_count >= 3,
-                    Ticket.called_at.is_not(None),
-                    Ticket.called_at <= utcnow() - timedelta(minutes=15),
-                )
-            )
-            for exp_ticket in called_expired.scalars():
-                if await expire_ticket_if_needed(db, exp_ticket):
-                    await enqueue_ticket_realtime_updates(db, exp_ticket)
+        current_utc = utcnow()
 
-            settings = await get_settings_map(db, branch_id=branch.id)
+        # 1. Global query: all expired CALLED tickets across active branches
+        called_expired = await db.execute(
+            select(Ticket)
+            .options(selectinload(Ticket.service), selectinload(Ticket.branch), selectinload(Ticket.counter))
+            .where(
+                Ticket.branch_id.in_(branch_ids),
+                Ticket.status == TicketStatus.CALLED,
+                Ticket.call_count >= 3,
+                Ticket.called_at.is_not(None),
+                Ticket.called_at <= current_utc - timedelta(minutes=15),
+            )
+        )
+        for exp_ticket in called_expired.scalars():
+            if await expire_ticket_if_needed(db, exp_ticket):
+                await enqueue_ticket_realtime_updates(db, exp_ticket)
+
+        # 2. Global query: prior-day WAITING/SKIPPED ticket dates per branch
+        prior_days = await db.execute(
+            select(Ticket.branch_id, Ticket.ticket_date)
+            .where(
+                Ticket.branch_id.in_(branch_ids),
+                Ticket.status.in_([TicketStatus.WAITING, TicketStatus.SKIPPED]),
+                Ticket.ticket_date < today,
+            )
+            .distinct()
+        )
+        for prior_branch_id, ticket_date in prior_days.all():
+            await enqueue_job(
+                db,
+                "day.close",
+                {"date": ticket_date.isoformat()},
+                branch_id=prior_branch_id,
+                unique_key=f"close:{ticket_date}",
+            )
+
+        # 3. Enqueue end-of-day close for branches past closing_time + collect reminder-enabled branches
+        reminder_thresholds: dict[uuid.UUID, int] = {}
+        for branch in branches:
+            settings = settings_by_branch[branch.id]
             closing_time = time.fromisoformat(settings["closing_time"])
             if now.time() >= closing_time:
                 await enqueue_job(
@@ -575,57 +609,80 @@ async def scheduler_tick() -> None:
                     branch_id=branch.id,
                     unique_key=f"close:{today}",
                 )
-            result = await db.execute(
-                select(Ticket.ticket_date)
-                .where(
-                    Ticket.branch_id == branch.id,
-                    Ticket.status.in_([TicketStatus.WAITING, TicketStatus.SKIPPED]),
-                    Ticket.ticket_date < today,
-                )
-                .distinct()
-            )
-            for (ticket_date,) in result.all():
-                await enqueue_job(
-                    db,
-                    "day.close",
-                    {"date": ticket_date.isoformat()},
-                    branch_id=branch.id,
-                    unique_key=f"close:{ticket_date}",
-                )
-
             if settings.get("reminder_enabled", True):
-                threshold = int(settings.get("reminder_threshold", 2))
-                reminder_ticket_ids = await _reminder_candidates(db, branch.id, today, threshold)
-                for ticket_id in reminder_ticket_ids:
+                reminder_thresholds[branch.id] = int(settings.get("reminder_threshold", 2))
+
+        # 4. Global query: reminder candidates across all reminder-enabled branches
+        if reminder_thresholds:
+            reminder_candidates = await _reminder_candidates_global(db, list(reminder_thresholds), today)
+            for cand_branch_id, ticket_id, rank_pos in reminder_candidates:
+                if rank_pos <= reminder_thresholds.get(cand_branch_id, 2):
                     await enqueue_job(
                         db,
                         "ticket.remind",
                         {"ticket_id": str(ticket_id)},
-                        branch_id=branch.id,
+                        branch_id=cand_branch_id,
                         unique_key=f"reminder-job:{today}:{ticket_id}",
                         delay_seconds=0,
                     )
 
-            result = await db.execute(
-                select(Ticket).where(
-                    Ticket.branch_id == branch.id,
-                    Ticket.status == TicketStatus.COMPLETED,
-                    Ticket.phone.is_not(None),
-                    Ticket.satisfaction_rating.is_(None),
-                    Ticket.completed_at <= utcnow() - timedelta(minutes=10),
-                    Ticket.completed_at >= utcnow() - timedelta(days=1),
-                )
+        # 5. Global query: completed tickets needing satisfaction survey
+        survey_tickets = await db.execute(
+            select(Ticket.id, Ticket.branch_id).where(
+                Ticket.branch_id.in_(branch_ids),
+                Ticket.status == TicketStatus.COMPLETED,
+                Ticket.phone.is_not(None),
+                Ticket.satisfaction_rating.is_(None),
+                Ticket.completed_at <= current_utc - timedelta(minutes=10),
+                Ticket.completed_at >= current_utc - timedelta(days=1),
             )
-            for ticket in result.scalars():
-                await enqueue_job(
-                    db,
-                    "ticket.survey",
-                    {"ticket_id": str(ticket.id)},
-                    branch_id=branch.id,
-                    unique_key=f"survey-job:{ticket.id}",
-                    delay_seconds=2,
-                )
+        )
+        for ticket_id, survey_branch_id in survey_tickets.all():
+            await enqueue_job(
+                db,
+                "ticket.survey",
+                {"ticket_id": str(ticket_id)},
+                branch_id=survey_branch_id,
+                unique_key=f"survey-job:{ticket_id}",
+                delay_seconds=2,
+            )
+
         await db.commit()
+    elapsed_ms = (asyncio.get_running_loop().time() - started_at) * 1000
+    if elapsed_ms >= 500:
+        logger.warning("scheduler_tick lambat: %.1f ms untuk %d cabang", elapsed_ms, len(branches))
+
+
+async def _reminder_candidates_global(
+    db: AsyncSession,
+    branch_ids: list[uuid.UUID],
+    ticket_date: date,
+) -> list[tuple[uuid.UUID, uuid.UUID, int]]:
+    queue_positions = (
+        select(
+            Ticket.branch_id.label("branch_id"),
+            Ticket.id.label("ticket_id"),
+            Ticket.phone.label("phone"),
+            func.rank()
+            .over(
+                partition_by=(Ticket.branch_id, Ticket.ticket_date, Ticket.service_id),
+                order_by=Ticket.queue_number,
+            )
+            .label("queue_position"),
+        )
+        .where(
+            Ticket.branch_id.in_(branch_ids),
+            Ticket.ticket_date == ticket_date,
+            Ticket.status == TicketStatus.WAITING,
+        )
+        .subquery()
+    )
+    rows = await db.execute(
+        select(queue_positions.c.branch_id, queue_positions.c.ticket_id, queue_positions.c.queue_position).where(
+            queue_positions.c.phone.is_not(None),
+        )
+    )
+    return [(row[0], row[1], int(row[2])) for row in rows.all()]
 
 
 async def _reminder_candidates(
@@ -634,31 +691,11 @@ async def _reminder_candidates(
     ticket_date: date,
     threshold: int,
 ) -> list[uuid.UUID]:
-    queue_positions = (
-        select(
-            Ticket.id.label("ticket_id"),
-            Ticket.phone.label("phone"),
-            func.rank()
-            .over(
-                partition_by=(Ticket.branch_id, Ticket.ticket_date, Ticket.service_id),
-                order_by=Ticket.queue_number,
-            )
-            .label("position"),
-        )
-        .where(
-            Ticket.branch_id == branch_id,
-            Ticket.ticket_date == ticket_date,
-            Ticket.status == TicketStatus.WAITING,
-        )
-        .subquery()
-    )
-    result = await db.scalars(
-        select(queue_positions.c.ticket_id).where(
-            queue_positions.c.phone.is_not(None),
-            queue_positions.c.position <= threshold,
-        )
-    )
-    return list(result.all())
+    return [
+        ticket_id
+        for _, ticket_id, pos in await _reminder_candidates_global(db, [branch_id], ticket_date)
+        if pos <= threshold
+    ]
 
 
 async def run() -> None:

@@ -24,7 +24,7 @@ from app.main import app  # noqa: E402
 from app.models import Branch, Counter, Service, User, UserRole  # noqa: E402
 from app.security import get_current_user  # noqa: E402
 from app.services.branch_service import ensure_default_branch  # noqa: E402
-from app.services.settings_service import ensure_defaults  # noqa: E402
+from app.services.settings_service import ensure_defaults, invalidate_settings_cache  # noqa: E402
 
 
 @dataclass
@@ -42,6 +42,7 @@ class SeedData:
 
 @pytest_asyncio.fixture(autouse=True)
 async def clean_db():
+    invalidate_settings_cache()
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.drop_all)
         await connection.run_sync(Base.metadata.create_all)

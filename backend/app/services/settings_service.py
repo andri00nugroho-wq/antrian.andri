@@ -1,3 +1,4 @@
+import time
 import uuid
 from typing import Any
 
@@ -65,14 +66,67 @@ async def get_setting(db: AsyncSession, key: str, default: Any = None, *, branch
     return default if value is None else value
 
 
+_SETTINGS_CACHE_TTL_SECONDS = 30.0
+_global_settings_cache: tuple[float, dict[str, Any]] | None = None
+_branch_settings_cache: dict[uuid.UUID, tuple[float, dict[str, Any]]] = {}
+
+
+def invalidate_settings_cache(branch_id: uuid.UUID | None = None) -> None:
+    global _global_settings_cache
+    if branch_id is None:
+        _global_settings_cache = None
+        _branch_settings_cache.clear()
+        return
+    _branch_settings_cache.pop(branch_id, None)
+
+
 async def get_settings_map(db: AsyncSession, *, branch_id: uuid.UUID | None = None) -> dict[str, Any]:
-    await ensure_defaults(db)
-    result = await db.execute(select(Setting))
-    values = {setting.key: setting.value for setting in result.scalars()}
+    global _global_settings_cache
+    now = time.monotonic()
+    if branch_id:
+        cached_branch = _branch_settings_cache.get(branch_id)
+        if cached_branch and (now - cached_branch[0]) < _SETTINGS_CACHE_TTL_SECONDS:
+            return dict(cached_branch[1])
+    elif _global_settings_cache and (now - _global_settings_cache[0]) < _SETTINGS_CACHE_TTL_SECONDS:
+        return dict(_global_settings_cache[1])
+
+    if _global_settings_cache and (now - _global_settings_cache[0]) < _SETTINGS_CACHE_TTL_SECONDS:
+        base_values = dict(_global_settings_cache[1])
+    else:
+        base_values = dict(DEFAULT_SETTINGS)
+        result = await db.execute(select(Setting))
+        base_values.update({setting.key: setting.value for setting in result.scalars()})
+        _global_settings_cache = (now, dict(base_values))
+
     if branch_id:
         branch_result = await db.execute(select(BranchSetting).where(BranchSetting.branch_id == branch_id))
-        values.update({setting.key: setting.value for setting in branch_result.scalars()})
-    return values
+        base_values.update({setting.key: setting.value for setting in branch_result.scalars()})
+        _branch_settings_cache[branch_id] = (now, dict(base_values))
+    return base_values
+
+
+async def load_settings_by_branch(
+    db: AsyncSession,
+    branch_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, dict[str, Any]]:
+    """Load global + per-branch settings in 2 queries total for all requested branches."""
+    global _global_settings_cache
+    now = time.monotonic()
+    base_values = dict(DEFAULT_SETTINGS)
+    global_rows = await db.execute(select(Setting))
+    base_values.update({setting.key: setting.value for setting in global_rows.scalars()})
+    _global_settings_cache = (now, dict(base_values))
+
+    if not branch_ids:
+        return {}
+
+    per_branch: dict[uuid.UUID, dict[str, Any]] = {bid: dict(base_values) for bid in branch_ids}
+    branch_rows = await db.execute(select(BranchSetting).where(BranchSetting.branch_id.in_(branch_ids)))
+    for setting in branch_rows.scalars():
+        per_branch[setting.branch_id][setting.key] = setting.value
+    for bid, merged in per_branch.items():
+        _branch_settings_cache[bid] = (now, dict(merged))
+    return per_branch
 
 
 async def set_settings(db: AsyncSession, values: dict[str, Any], *, branch_id: uuid.UUID | None = None) -> None:
@@ -95,3 +149,4 @@ async def set_settings(db: AsyncSession, values: dict[str, Any], *, branch_id: u
                 setting.value = value
             else:
                 db.add(Setting(key=key, value=value))
+    invalidate_settings_cache(branch_id)

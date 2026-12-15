@@ -53,7 +53,7 @@ async def display(
     payload = DisplayRead.model_validate(raw_payload)
     if redis_client is not None:
         try:
-            await redis_client.setex(cache_key, 2, payload.model_dump_json())
+            await redis_client.setex(cache_key, 15, payload.model_dump_json())
         except Exception:
             pass
     return payload
