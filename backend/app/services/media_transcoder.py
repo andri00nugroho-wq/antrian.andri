@@ -5,7 +5,9 @@ import logging
 import os
 import shutil
 import signal
+import stat
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
@@ -25,6 +27,10 @@ _PENDING = "pending"
 _PROCESSING = "processing"
 _READY = "ready"
 _FAILED = "failed"
+_TEMP_DIR_PREFIX = ".antrian-media-"
+_ORPHAN_RETENTION_SECONDS = 24 * 60 * 60
+_JOB_COOLDOWN_SECONDS = 1
+_POLL_INTERVAL_SECONDS = 2
 
 
 def _optimized_filename(filename: str) -> str:
@@ -105,28 +111,31 @@ async def _run_ffmpeg(source: Path, destination: Path) -> None:
 async def _transcode_asset(filename: str, optimized_filename: str) -> int:
     settings = get_settings()
     media_dir = media_directory()
-    with tempfile.TemporaryDirectory(prefix="antrian-media-") as temp_dir:
+    with tempfile.TemporaryDirectory(prefix=_TEMP_DIR_PREFIX, dir=media_dir) as temp_dir:
         temp_path = Path(temp_dir)
-        source = temp_path / f"source{Path(filename).suffix}"
-        output = temp_path / "optimized.mp4"
         if settings.s3_enabled:
+            source = temp_path / f"source{Path(filename).suffix}"
             await _download_s3_file(filename, source)
+            output = temp_path / "optimized.mp4"
         else:
             local_source = media_dir / filename
             if not local_source.is_file():
                 raise FileNotFoundError(f"File sumber tidak ditemukan: {filename}")
-            shutil.copyfile(local_source, source)
+            source = local_source
+            output = media_dir / f".{optimized_filename}.part"
 
-        await _run_ffmpeg(source, output)
-        output_size = output.stat().st_size
-        if settings.s3_enabled:
-            await upload_file_to_s3(output, optimized_filename, "video/mp4")
-        else:
-            destination = media_dir / optimized_filename
-            temporary_destination = media_dir / f".{optimized_filename}.part"
-            shutil.copyfile(output, temporary_destination)
-            os.replace(temporary_destination, destination)
-        return output_size
+        try:
+            await _run_ffmpeg(source, output)
+            output_size = output.stat().st_size
+            if settings.s3_enabled:
+                await upload_file_to_s3(output, optimized_filename, "video/mp4")
+            else:
+                destination = media_dir / optimized_filename
+                os.replace(output, destination)
+            return output_size
+        finally:
+            if not settings.s3_enabled:
+                output.unlink(missing_ok=True)
 
 
 async def _remove_stored_file(filename: str) -> None:
@@ -166,6 +175,53 @@ async def reset_interrupted_media_transcodes() -> None:
             .values(transcode_status=_PENDING, transcode_error=None)
         )
         await db.commit()
+
+
+async def _cleanup_sources_for_ready_media() -> None:
+    async with SessionLocal() as db:
+        filenames = list(
+            (
+                await db.scalars(
+                    select(MediaAsset.filename)
+                    .where(
+                        MediaAsset.transcode_status == _READY,
+                        MediaAsset.playback_filename.is_not(None),
+                        MediaAsset.playback_filename != MediaAsset.filename,
+                    )
+                    .order_by(MediaAsset.filename)
+                )
+            ).all()
+        )
+    for filename in filenames:
+        try:
+            await _remove_stored_file(filename)
+        except Exception:
+            logger.exception("Penghapusan video sumber lama gagal untuk %s", filename)
+
+
+def _cleanup_orphaned_media_files() -> None:
+    media_dir = media_directory()
+    cutoff = time.time() - _ORPHAN_RETENTION_SECONDS
+    for path in media_dir.iterdir():
+        try:
+            path_stat = path.lstat()
+        except FileNotFoundError:
+            continue
+        is_worker_temp_dir = stat.S_ISDIR(path_stat.st_mode) and path.name.startswith(_TEMP_DIR_PREFIX)
+        is_partial_output = (
+            stat.S_ISREG(path_stat.st_mode)
+            and path.name.startswith(".")
+            and path.name.endswith(".mp4.part")
+        )
+        if not (is_worker_temp_dir or is_partial_output) or path_stat.st_mtime >= cutoff:
+            continue
+        try:
+            if is_worker_temp_dir:
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+        except FileNotFoundError:
+            pass
 
 
 async def process_next_media_asset() -> bool:
@@ -218,13 +274,19 @@ async def process_next_media_asset() -> bool:
         await _notify_displays(branch_id)
     except Exception:
         logger.exception("Pembaruan tampilan TV setelah optimasi gagal untuk %s", filename)
+    try:
+        await _remove_stored_file(filename)
+    except Exception:
+        logger.exception("Penghapusan video sumber setelah optimasi gagal untuk %s", filename)
     logger.info("Video %s siap diputar sebagai %s (%s byte)", filename, optimized_filename, output_size)
     return True
 
 
 async def run_media_worker() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    _cleanup_orphaned_media_files()
     await reset_interrupted_media_transcodes()
+    await _cleanup_sources_for_ready_media()
     await hub.startup()
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -240,11 +302,11 @@ async def run_media_worker() -> None:
             except Exception:
                 logger.exception("Pemrosesan antrean optimasi video gagal")
                 processed = False
-            if not processed:
-                try:
-                    await asyncio.wait_for(stop.wait(), timeout=2)
-                except TimeoutError:
-                    pass
+            try:
+                timeout = _JOB_COOLDOWN_SECONDS if processed else _POLL_INTERVAL_SECONDS
+                await asyncio.wait_for(stop.wait(), timeout=timeout)
+            except TimeoutError:
+                pass
     finally:
         await hub.shutdown()
         await engine.dispose()
