@@ -3,9 +3,60 @@ from conftest import use_user
 from sqlalchemy import select
 
 from app.database import SessionLocal
-from app.models import Job, WaMessage
-from app.services.queue_service import create_ticket
-from app.worker import process_ticket_reminder
+from app.models import Job, Ticket, TicketStatus, WaMessage
+from app.services.queue_service import business_today, create_ticket
+from app.worker import _reminder_candidates, process_ticket_reminder
+
+
+@pytest.mark.asyncio
+async def test_reminder_candidates_batch_positions_per_service(clean_db) -> None:
+    today = business_today()
+    first_without_phone = Ticket(
+        branch_id=clean_db.branch.id,
+        ticket_date=today,
+        service_id=clean_db.services["A"].id,
+        queue_number=1,
+        ticket_code="A-001",
+        token="token-a-1",
+        status=TicketStatus.WAITING,
+    )
+    second_with_phone = Ticket(
+        branch_id=clean_db.branch.id,
+        ticket_date=today,
+        service_id=clean_db.services["A"].id,
+        queue_number=2,
+        ticket_code="A-002",
+        token="token-a-2",
+        phone="628111000002",
+        status=TicketStatus.WAITING,
+    )
+    third_with_phone = Ticket(
+        branch_id=clean_db.branch.id,
+        ticket_date=today,
+        service_id=clean_db.services["A"].id,
+        queue_number=3,
+        ticket_code="A-003",
+        token="token-a-3",
+        phone="628111000003",
+        status=TicketStatus.WAITING,
+    )
+    other_service = Ticket(
+        branch_id=clean_db.branch.id,
+        ticket_date=today,
+        service_id=clean_db.services["B"].id,
+        queue_number=1,
+        ticket_code="B-001",
+        token="token-b-1",
+        phone="628111000004",
+        status=TicketStatus.WAITING,
+    )
+
+    async with SessionLocal() as db:
+        db.add_all([first_without_phone, second_with_phone, third_with_phone, other_service])
+        await db.commit()
+        candidates = await _reminder_candidates(db, clean_db.branch.id, today, threshold=2)
+
+    assert set(candidates) == {second_with_phone.id, other_service.id}
 
 
 @pytest.mark.asyncio

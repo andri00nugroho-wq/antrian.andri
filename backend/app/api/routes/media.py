@@ -1,7 +1,5 @@
-import asyncio
 import os
 import re
-import shutil
 import tempfile
 import uuid
 from pathlib import Path
@@ -43,60 +41,6 @@ def valid_media_signature(extension: str, prefix: bytes) -> bool:
     return prefix.startswith(b"\x1aE\xdf\xa3")
 
 
-def _ffmpeg_binary() -> str | None:
-    system_ffmpeg = shutil.which("ffmpeg")
-    if system_ffmpeg:
-        return system_ffmpeg
-    try:
-        import imageio_ffmpeg
-
-        return imageio_ffmpeg.get_ffmpeg_exe()
-    except Exception:
-        return None
-
-
-async def _optimize_video_mp4(source_path: Path, directory: Path) -> Path | None:
-    ffmpeg_bin = _ffmpeg_binary()
-    if not ffmpeg_bin:
-        return None
-    fd, raw_output = tempfile.mkstemp(dir=directory, prefix="conv-", suffix=".mp4")
-    os.close(fd)
-    output_path = Path(raw_output)
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            ffmpeg_bin,
-            "-y",
-            "-i",
-            str(source_path),
-            "-c:v",
-            "libx264",
-            "-preset",
-            "medium",
-            "-crf",
-            "20",
-            "-pix_fmt",
-            "yuv420p",
-            "-vf",
-            "scale='min(1920,iw)':-2",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "128k",
-            "-movflags",
-            "+faststart",
-            str(output_path),
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        await asyncio.wait_for(proc.wait(), timeout=240)
-        if proc.returncode == 0 and output_path.is_file() and output_path.stat().st_size > 0:
-            return output_path
-    except Exception:
-        pass
-    output_path.unlink(missing_ok=True)
-    return None
-
-
 async def _save_uploaded_media(
     file: UploadFile,
     actor: User,
@@ -116,7 +60,6 @@ async def _save_uploaded_media(
     filename = f"{uuid.uuid4().hex}{final_extension}"
     destination = directory / filename
     temporary_path: Path | None = None
-    converted_path: Path | None = None
     size = 0
     prefix = b""
     try:
@@ -133,22 +76,6 @@ async def _save_uploaded_media(
             os.fsync(temporary.fileno())
         if not valid_media_signature(extension, prefix):
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Isi file bukan video MP4 atau WebM yang valid")
-
-        converted_path = await _optimize_video_mp4(temporary_path, directory)
-        if converted_path is not None:
-            converted_size = converted_path.stat().st_size
-            if extension != ".mp4" or converted_size < size:
-                final_extension = ".mp4"
-                filename = f"{uuid.uuid4().hex}.mp4"
-                destination = directory / filename
-                size = converted_size
-                os.replace(converted_path, destination)
-                converted_path = None
-                temporary_path.unlink(missing_ok=True)
-                temporary_path = None
-            else:
-                converted_path.unlink(missing_ok=True)
-                converted_path = None
 
         if temporary_path is not None:
             os.replace(temporary_path, destination)
@@ -203,8 +130,6 @@ async def _save_uploaded_media(
         await file.close()
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
-        if converted_path is not None:
-            converted_path.unlink(missing_ok=True)
     return MediaUploadRead(
         url=f"/api/media/{filename}",
         filename=filename,

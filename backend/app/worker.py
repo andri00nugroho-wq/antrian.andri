@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 import redis.asyncio as redis
 from redis.exceptions import RedisError, ResponseError
-from sqlalchemy import and_, or_, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -595,25 +595,16 @@ async def scheduler_tick() -> None:
 
             if settings.get("reminder_enabled", True):
                 threshold = int(settings.get("reminder_threshold", 2))
-                result = await db.execute(
-                    select(Ticket).where(
-                        Ticket.branch_id == branch.id,
-                        Ticket.ticket_date == today,
-                        Ticket.status == TicketStatus.WAITING,
-                        Ticket.phone.is_not(None),
+                reminder_ticket_ids = await _reminder_candidates(db, branch.id, today, threshold)
+                for ticket_id in reminder_ticket_ids:
+                    await enqueue_job(
+                        db,
+                        "ticket.remind",
+                        {"ticket_id": str(ticket_id)},
+                        branch_id=branch.id,
+                        unique_key=f"reminder-job:{today}:{ticket_id}",
+                        delay_seconds=0,
                     )
-                )
-                for ticket in result.scalars():
-                    position, _, _ = await queue_metrics(db, ticket)
-                    if position <= threshold:
-                        await enqueue_job(
-                            db,
-                            "ticket.remind",
-                            {"ticket_id": str(ticket.id)},
-                            branch_id=branch.id,
-                            unique_key=f"reminder-job:{ticket.ticket_date}:{ticket.id}",
-                            delay_seconds=0,
-                        )
 
             result = await db.execute(
                 select(Ticket).where(
@@ -635,6 +626,39 @@ async def scheduler_tick() -> None:
                     delay_seconds=2,
                 )
         await db.commit()
+
+
+async def _reminder_candidates(
+    db: AsyncSession,
+    branch_id: uuid.UUID,
+    ticket_date: date,
+    threshold: int,
+) -> list[uuid.UUID]:
+    queue_positions = (
+        select(
+            Ticket.id.label("ticket_id"),
+            Ticket.phone.label("phone"),
+            func.rank()
+            .over(
+                partition_by=(Ticket.branch_id, Ticket.ticket_date, Ticket.service_id),
+                order_by=Ticket.queue_number,
+            )
+            .label("position"),
+        )
+        .where(
+            Ticket.branch_id == branch_id,
+            Ticket.ticket_date == ticket_date,
+            Ticket.status == TicketStatus.WAITING,
+        )
+        .subquery()
+    )
+    result = await db.scalars(
+        select(queue_positions.c.ticket_id).where(
+            queue_positions.c.phone.is_not(None),
+            queue_positions.c.position <= threshold,
+        )
+    )
+    return list(result.all())
 
 
 async def run() -> None:

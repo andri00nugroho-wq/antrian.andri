@@ -293,6 +293,8 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const hasUploadedVideo = /^\/api\/media\//.test(url);
@@ -318,6 +320,26 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
   useEffect(() => {
     void loadVideo(selectedBranchId);
   }, [loadVideo, selectedBranchId]);
+
+  const handleUploadVideo = async () => {
+    if (!selectedFile) return;
+    setUploading(true);
+    setNotice(null);
+    try {
+      const uploaded = await api.uploadSuperadminMedia(selectedFile);
+      setUrl(uploaded.url);
+      setEnabled(true);
+      setSelectedFile(null);
+      setNotice({
+        tone: "success",
+        message: "Video berhasil diunggah. Klik Simpan Video TV agar ditampilkan.",
+      });
+    } catch (err) {
+      setNotice({ tone: "danger", message: errorMessage(err) });
+    } finally {
+      setUploading(false);
+    }
+  };
 
   const handleSave = async (event: FormEvent) => {
     event.preventDefault();
@@ -417,7 +439,7 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
           <div>
             <h2 className="text-base font-black text-ink">Pengaturan Video TV</h2>
             <p className="mt-0.5 text-xs leading-relaxed text-muted">
-              Masukkan tautan YouTube agar video dapat diputar di layar TV cabang.
+              Masukkan tautan YouTube atau unggah video MP4/WebM untuk diputar di layar TV cabang.
             </p>
           </div>
         </div>
@@ -438,6 +460,7 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
             <Select
               id="superadmin-tv-video-scope"
               value={selectedBranchId}
+              disabled={uploading}
               onChange={(event) => {
                 setNotice(null);
                 setSelectedBranchId(event.target.value);
@@ -456,7 +479,7 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
           type="button"
           variant="outline"
           loading={resetting}
-          disabled={loading || saving || deleting}
+          disabled={loading || saving || deleting || uploading}
           onClick={() => void handleReset()}
         >
           {selectedBranchId === "global" ? "Kembalikan ke Standar" : "Ikuti Standar Pusat"}
@@ -484,6 +507,7 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
               type="checkbox"
               checked={enabled}
               onChange={(event) => setEnabled(event.target.checked)}
+              disabled={uploading}
               className="mt-0.5 h-4 w-4 rounded border-line text-brand focus:ring-brand"
             />
             <span>
@@ -495,7 +519,7 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
           </label>
 
           <div className="space-y-2">
-            <Field label="URL video YouTube" htmlFor="superadmin-tv-video-url" required={enabled}>
+            <Field label="URL video YouTube atau video yang diunggah" htmlFor="superadmin-tv-video-url" required={enabled}>
               <Input
                 id="superadmin-tv-video-url"
                 value={url}
@@ -503,17 +527,42 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
                 placeholder="https://www.youtube.com/watch?v=..."
                 maxLength={2048}
                 required={enabled}
+                disabled={uploading}
               />
             </Field>
             <p className="text-xs leading-relaxed text-muted">
-              Gunakan video publik atau tidak terdaftar dan pastikan pemilik mengizinkan penyematan (embed).
+              Tempel tautan YouTube, atau unggah video MP4/WebM. Setelah upload selesai, klik Simpan Video TV.
             </p>
+            <div className="flex flex-wrap items-end gap-3">
+              <Field label="Pilih file video" htmlFor="superadmin-tv-video-file">
+                <Input
+                  id="superadmin-tv-video-file"
+                  type="file"
+                  accept="video/mp4,video/webm,.mp4,.webm"
+                  disabled={uploading || saving || resetting || deleting}
+                  onChange={(event) => {
+                    setSelectedFile(event.currentTarget.files?.[0] ?? null);
+                    event.currentTarget.value = "";
+                  }}
+                />
+              </Field>
+              <Button
+                type="button"
+                variant="outline"
+                loading={uploading}
+                disabled={!selectedFile || saving || resetting || deleting}
+                onClick={() => void handleUploadVideo()}
+              >
+                Unggah Video
+              </Button>
+            </div>
+            {selectedFile ? <p className="text-xs text-muted">File dipilih: {selectedFile.name}</p> : null}
             {hasVideoSource ? (
               <Button
                 type="button"
                 variant="outline"
                 loading={deleting}
-                disabled={saving || resetting || deleting}
+                disabled={saving || resetting || deleting || uploading}
                 className="border-red-300 text-red-700 hover:bg-red-50"
                 onClick={() => void handleDeleteVideo()}
               >
@@ -530,6 +579,7 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
               placeholder="Informasi Raja Emas Indonesia"
               maxLength={120}
               required
+              disabled={uploading}
             />
           </Field>
 
@@ -559,7 +609,7 @@ export function TvVideoEditorCard({ branches }: { branches: Array<{ branch_id: I
           ) : null}
 
           <div className="flex justify-end">
-            <Button type="submit" icon="check" loading={saving} disabled={resetting || deleting}>
+            <Button type="submit" icon="check" loading={saving} disabled={resetting || deleting || uploading}>
               Simpan Video TV
             </Button>
           </div>

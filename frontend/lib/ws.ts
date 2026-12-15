@@ -58,14 +58,18 @@ export function useQueueSocket<T = unknown>(
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     let attempts = 0;
     let connected = false;
+    let pollInFlight = false;
     let lastPong = 0;
 
-    const poll = async () => {
-      if (disposed || !fallbackRef.current) return;
+    const poll = async (force = false) => {
+      if (disposed || (!force && connected) || pollInFlight || !fallbackRef.current) return;
+      pollInFlight = true;
       try {
         await fallbackRef.current();
       } catch {
         // The page displays its own polling error and retries on the next interval.
+      } finally {
+        pollInFlight = false;
       }
     };
 
@@ -110,10 +114,12 @@ export function useQueueSocket<T = unknown>(
 
       socket.onopen = () => {
         if (disposed) return;
+        const reconnected = attempts > 0;
         connected = true;
         attempts = 0;
         lastPong = Date.now();
         setStatus("connected");
+        if (reconnected) void poll(true);
         heartbeatTimer = setInterval(() => {
           if (!socket || socket.readyState !== WebSocket.OPEN) return;
           if (Date.now() - lastPong > 45000) {
@@ -154,7 +160,9 @@ export function useQueueSocket<T = unknown>(
       initialConnectTimer = null;
       void connect();
     }, 0);
-    pollTimer = setInterval(() => void poll(), Math.max(options.pollInterval ?? 10000, 3000));
+    pollTimer = setInterval(() => {
+      if (!connected) void poll();
+    }, Math.max(options.pollInterval ?? 10000, 3000));
     document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
