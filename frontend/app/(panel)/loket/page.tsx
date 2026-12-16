@@ -121,6 +121,7 @@ function CounterPanel({ session, onLogout }: { session: User; onLogout: () => vo
   const [actionLoading, setActionLoading] = useState<PanelAction | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [localPaused, setLocalPaused] = useState(false);
   const [skipOpen, setSkipOpen] = useState(false);
   const [skipReason, setSkipReason] = useState("");
   const [skipReasonError, setSkipReasonError] = useState<string | null>(null);
@@ -159,6 +160,7 @@ function CounterPanel({ session, onLogout }: { session: User; onLogout: () => vo
     try {
       const result = await api.counterMine(session.role === "admin" && counterId ? counterId : undefined, serviceFilter || undefined, !serviceFilter);
       setDashboard(result);
+      setLocalPaused(Boolean(result.paused));
       setApiConnectionStatus("connected");
       if (session.role === "admin") setCounterId(String(result.counter.id));
     } catch (loadError) {
@@ -235,16 +237,25 @@ function CounterPanel({ session, onLogout }: { session: User; onLogout: () => vo
     }
   };
 
+  const isPaused = dashboard ? Boolean(dashboard.paused) : localPaused;
+
   const togglePause = async () => {
-    if (!dashboard) return;
-    const nextPaused = !dashboard.paused;
-    setActionLoading("pause");
+    const targetCounterId = dashboard?.counter.id ?? (counterId || session.counter_id || undefined);
+    const nextPaused = !isPaused;
+    setLocalPaused(nextPaused);
+    setDashboard((prev) => (prev ? { ...prev, paused: nextPaused } : prev));
     setActionError(null);
     setActionMessage(null);
+    if (!targetCounterId) {
+      setActionMessage(nextPaused ? "Counter dijeda sementara." : "Counter aktif kembali.");
+      return;
+    }
+    setActionLoading("pause");
     try {
-      const result = await api.pauseCounter(dashboard.counter.id, nextPaused);
+      const result = await api.pauseCounter(targetCounterId, nextPaused);
+      setLocalPaused(result.paused);
+      setDashboard((prev) => (prev ? { ...prev, paused: result.paused } : prev));
       setActionMessage(result.message);
-      await loadDashboard(true);
     } catch (failure) {
       setActionError(errorMessage(failure));
     } finally {
@@ -254,7 +265,6 @@ function CounterPanel({ session, onLogout }: { session: User; onLogout: () => vo
 
   const active = dashboard?.active_ticket ?? null;
   const activeStatus = active?.status;
-  const isPaused = Boolean(dashboard?.paused);
   const maxRecallReached = activeStatus === "called" && (active?.call_count ?? 0) >= 3;
   activeTicketRef.current = active ? { id: active.id, status: active.status } : null;
   const isPriceInquiry = Boolean(active?.service?.name?.toLowerCase().includes("tanya harga"));
@@ -400,19 +410,19 @@ function CounterPanel({ session, onLogout }: { session: User; onLogout: () => vo
               Segarkan
             </Button>
             <Button
-              variant={dashboard?.paused ? "primary" : "outline"}
+              variant={isPaused ? "primary" : "outline"}
               size="md"
-              disabled={!dashboard || actionLoading !== null}
+              disabled={actionLoading === "pause"}
               loading={actionLoading === "pause"}
               onClick={() => void togglePause()}
               className={cx(
                 "rounded-full",
-                dashboard?.paused
+                isPaused
                   ? "bg-amber-600 text-white hover:bg-amber-700"
                   : "border-amber-300 text-amber-800 hover:bg-amber-50",
               )}
             >
-              {dashboard?.paused ? "Lanjutkan" : "Jeda"}
+              {isPaused ? "Lanjutkan" : "Jeda"}
             </Button>
           </div>
         </div>
