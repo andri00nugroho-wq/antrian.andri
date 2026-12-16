@@ -871,7 +871,7 @@ function TvContent({ branchCode }: { branchCode: string }) {
                               void el.play().catch(() => {});
                             }}
                             id={`tv-video-${resolvedVideo.sourceUrl}`}
-                            className="h-full w-full bg-[#120729] object-contain"
+                            className="h-full w-full bg-[#120729] object-cover"
                           />
                         )
                       ) : (

@@ -1,4 +1,6 @@
 import asyncio
+import logging
+from collections import OrderedDict
 from functools import lru_cache
 from io import BytesIO
 
@@ -16,16 +18,52 @@ from ...services.realtime import hub
 from ...services.video_playback import update_video_playback_lease
 
 router = APIRouter(prefix="/display", tags=["Display"])
+logger = logging.getLogger(__name__)
+_EDGE_TTS_VOICE = "id-ID-GadisNeural"
+_TTS_CACHE_MAX = 256
+_tts_cache: OrderedDict[str, bytes] = OrderedDict()
 
 
 @lru_cache(maxsize=256)
-def _synthesize_tts_mp3(text: str) -> bytes:
+def _synthesize_gtts_mp3(text: str) -> bytes:
     from gtts import gTTS
 
     buf = BytesIO()
     tts = gTTS(text=text, lang="id", slow=False)
     tts.write_to_fp(buf)
     return buf.getvalue()
+
+
+async def _synthesize_edge_tts_mp3(text: str) -> bytes:
+    import edge_tts
+
+    communicate = edge_tts.Communicate(text, voice=_EDGE_TTS_VOICE)
+    buf = BytesIO()
+    async for chunk in communicate.stream():
+        if chunk.get("type") == "audio":
+            data = chunk.get("data")
+            if isinstance(data, (bytes, bytearray)):
+                buf.write(data)
+    audio = buf.getvalue()
+    if not audio:
+        raise RuntimeError("edge-tts tidak menghasilkan audio")
+    return audio
+
+
+async def _synthesize_tts_mp3(text: str) -> bytes:
+    cached = _tts_cache.get(text)
+    if cached is not None:
+        _tts_cache.move_to_end(text)
+        return cached
+    try:
+        audio = await asyncio.wait_for(_synthesize_edge_tts_mp3(text), timeout=10.0)
+    except Exception as exc:
+        logger.warning("edge-tts gagal (%s), fallback ke gTTS", exc)
+        audio = await asyncio.to_thread(_synthesize_gtts_mp3, text)
+    _tts_cache[text] = audio
+    if len(_tts_cache) > _TTS_CACHE_MAX:
+        _tts_cache.popitem(last=False)
+    return audio
 
 
 @router.get("", response_model=DisplayRead)
@@ -93,7 +131,7 @@ async def display_tts(text: str = Query(min_length=2, max_length=280)):
     if not clean:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Teks pengumuman kosong")
     try:
-        audio = await asyncio.to_thread(_synthesize_tts_mp3, clean)
+        audio = await _synthesize_tts_mp3(clean)
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Layanan suara sementara tidak tersedia") from exc
     return Response(content=audio, media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=86400"})
