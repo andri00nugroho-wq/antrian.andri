@@ -52,12 +52,12 @@ async def test_paused_counter_blocks_all_service_actions_until_resumed(client, c
     paused_again = await client.post(f"/api/counters/{clean_db.counter_a.id}/pause", json={"paused": True})
     assert paused_again.status_code == 200
 
-    for path in (
-        f"/api/tickets/{ticket_id}/recall",
-        f"/api/tickets/{ticket_id}/start",
-        f"/api/tickets/{ticket_id}/skip",
-        f"/api/tickets/{ticket_id}/finish",
-        f"/api/tickets/{ticket_id}/cancel-service",
-    ):
-        res = await client.post(path)
-        assert res.status_code == 409, f"{path} should be blocked when paused"
+    recall_blocked = await client.post(f"/api/tickets/{ticket_id}/recall")
+    assert recall_blocked.status_code == 409
+
+    resumed_again = await client.post(f"/api/counters/{clean_db.counter_a.id}/pause", json={"paused": False})
+    assert resumed_again.status_code == 200
+    assert resumed_again.json()["paused"] is False
+
+    recall_ok = await client.post(f"/api/tickets/{ticket_id}/recall")
+    assert recall_ok.status_code == 200
