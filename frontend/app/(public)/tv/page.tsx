@@ -828,12 +828,27 @@ function TvContent({ branchCode }: { branchCode: string }) {
                             />
                           )
                         ) : !resolvedVideo ? (
-                          <div className="flex h-full w-full items-center justify-center px-6 text-center text-sm font-semibold text-[#eceafe]" role="status">
-                            {videoTurnStatus === "unavailable"
-                              ? "Pengatur giliran video tidak tersedia. Video dijeda."
-                              : videoTurnStatus === "checking"
-                                ? "Memeriksa cache video..."
-                                : `Mengunduh giliran video baru. Menunggu slot${videoTurnPosition > 0 ? ` (${videoTurnPosition})` : ""}...`}
+                          <div className="flex h-full w-full items-center justify-center bg-[#120729]" role="status" aria-label="Memuat video">
+                            <svg
+                              className="h-12 w-12 animate-spin text-[#eceafe]"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              aria-hidden="true"
+                            >
+                              <circle
+                                className="opacity-25"
+                                cx="12"
+                                cy="12"
+                                r="10"
+                                stroke="currentColor"
+                                strokeWidth="3"
+                              />
+                              <path
+                                className="opacity-90"
+                                fill="currentColor"
+                                d="M4 12a8 8 0 0 1 8-8v3a5 5 0 0 0-5 5H4z"
+                              />
+                            </svg>
                           </div>
                         ) : (
                           <video

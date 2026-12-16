@@ -438,17 +438,7 @@ export default function TicketStatus({ token }: { token: string }) {
               {/* SKIPPED / CANCELLED */}
               {ticket.status === "skipped" ? (
                 <Alert tone="warning" title="Antrian sudah terlewat">
-                  <div className="space-y-3">
-                    <p>
-                      Nomor antrian Anda sudah terlewat. Silakan hubungi petugas counter untuk konfirmasi atau ambil nomor antrian baru.
-                    </p>
-                    <a
-                      href="/kiosk"
-                      className="inline-flex h-9 items-center justify-center rounded-full bg-[#371f76] px-4 text-xs font-semibold text-white transition hover:bg-[#5436aa]"
-                    >
-                      Ambil nomor baru
-                    </a>
-                  </div>
+                  Nomor antrian Anda sudah terlewat. Silakan hubungi petugas counter untuk konfirmasi atau ambil nomor antrian baru.
                 </Alert>
               ) : null}
               {ticket.status === "cancelled" ? (

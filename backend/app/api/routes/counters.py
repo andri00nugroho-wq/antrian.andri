@@ -76,6 +76,14 @@ def authorize_ticket(user: User, ticket: Ticket) -> None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tiket bukan milik counter Anda")
 
 
+async def ensure_counter_not_paused(db: AsyncSession, counter_id: uuid.UUID | None) -> None:
+    if counter_id and await is_counter_paused(db, counter_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Counter sedang dijeda. Klik Lanjutkan untuk melayani kembali.",
+        )
+
+
 async def ensure_no_other_active(db: AsyncSession, ticket: Ticket) -> None:
     if not ticket.counter_id:
         return
@@ -113,6 +121,7 @@ async def my_counter(
     counter = result.scalar_one_or_none()
     if not counter:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Counter tidak tersedia")
+    await ensure_counter_not_paused(db, counter.id)
     active_result = await db.execute(
         select(Ticket)
         .options(selectinload(Ticket.service), selectinload(Ticket.counter).selectinload(Counter.service))
@@ -195,6 +204,7 @@ async def call_next(
     counter = result.scalar_one_or_none()
     if not counter:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Counter tidak tersedia")
+    await ensure_counter_not_paused(db, counter.id)
     active_result = await db.execute(
         select(Ticket.id).where(
             Ticket.branch_id == user.branch_id,
@@ -222,8 +232,14 @@ async def call_next(
 async def recall(ticket_id: uuid.UUID, user: User = Depends(get_counter_user), db: AsyncSession = Depends(get_db)):
     ticket = await load_ticket(db, ticket_id, branch_id=user.branch_id, serialize_counter=True)
     authorize_ticket(user, ticket)
+    await ensure_counter_not_paused(db, ticket.counter_id)
     await ensure_no_other_active(db, ticket)
     if ticket.status == TicketStatus.CALLED:
+        if ticket.call_count >= 3:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Batas pemanggilan maksimal 3 kali sudah tercapai",
+            )
         ticket.call_count += 1
         ticket.called_at = utcnow()
     elif ticket.status == TicketStatus.SKIPPED:
@@ -279,6 +295,7 @@ async def skip(
 ):
     ticket = await load_ticket(db, ticket_id, branch_id=user.branch_id)
     authorize_ticket(user, ticket)
+    await ensure_counter_not_paused(db, ticket.counter_id)
     reason = (payload.reason or "").strip() if payload and payload.reason else ""
     transition(ticket, TicketStatus.SKIPPED)
     summary = f"Tiket {ticket.ticket_code} dilewati ({reason})" if reason else f"Tiket {ticket.ticket_code} dilewati"
@@ -301,6 +318,7 @@ async def skip(
 async def start(ticket_id: uuid.UUID, user: User = Depends(get_counter_user), db: AsyncSession = Depends(get_db)):
     ticket = await load_ticket(db, ticket_id, branch_id=user.branch_id, serialize_counter=True)
     authorize_ticket(user, ticket)
+    await ensure_counter_not_paused(db, ticket.counter_id)
     await ensure_no_other_active(db, ticket)
     transition(ticket, TicketStatus.SERVING, user_id=user.id)
     await record_ticket_activity(
@@ -352,6 +370,7 @@ async def finish(
 ):
     ticket = await load_ticket(db, ticket_id, branch_id=user.branch_id)
     authorize_ticket(user, ticket)
+    await ensure_counter_not_paused(db, ticket.counter_id)
     is_price_inquiry = "tanya harga" in ((ticket.service.name if ticket.service else "") or "").lower()
     crm = await get_ticket_monitor_status(ticket)
     if crm.enabled and not crm.can_finish and not is_price_inquiry:
@@ -375,6 +394,7 @@ async def cancel_service(
 ):
     ticket = await load_ticket(db, ticket_id, branch_id=user.branch_id)
     authorize_ticket(user, ticket)
+    await ensure_counter_not_paused(db, ticket.counter_id)
     reason = (payload.reason or "").strip() if payload and payload.reason else "Customer tidak jadi"
     ticket.transaction_outcome = "no_transaction"
     if not ticket.xrf_result:

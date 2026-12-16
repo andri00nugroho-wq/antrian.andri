@@ -254,6 +254,8 @@ function CounterPanel({ session, onLogout }: { session: User; onLogout: () => vo
 
   const active = dashboard?.active_ticket ?? null;
   const activeStatus = active?.status;
+  const isPaused = Boolean(dashboard?.paused);
+  const maxRecallReached = activeStatus === "called" && (active?.call_count ?? 0) >= 3;
   activeTicketRef.current = active ? { id: active.id, status: active.status } : null;
   const isPriceInquiry = Boolean(active?.service?.name?.toLowerCase().includes("tanya harga"));
   const [crmStatus, setCrmStatus] = useState<CrmTicketStatus | null>(null);
@@ -468,12 +470,12 @@ function CounterPanel({ session, onLogout }: { session: User; onLogout: () => vo
                     {activeStatus === "called" ? (
                       <>
                         <div className="grid gap-2.5 sm:grid-cols-2">
-                          <Button variant="outline" size="lg" icon="bell" loading={actionLoading === "recall"} disabled={actionLoading !== null} onClick={() => void runAction("recall", active.id)} className="rounded-full border-brand bg-white text-brand hover:bg-brand-soft">Panggil ulang</Button>
-                          <Button variant="primary" size="lg" icon="play" loading={actionLoading === "start"} disabled={actionLoading !== null} onClick={() => void runAction("start", active.id)} className="rounded-full">Mulai layanan</Button>
+                          <Button variant="outline" size="lg" icon="bell" loading={actionLoading === "recall"} disabled={isPaused || maxRecallReached || actionLoading !== null} onClick={() => void runAction("recall", active.id)} className="rounded-full border-brand bg-white text-brand hover:bg-brand-soft">{maxRecallReached ? "Maks. 3x panggilan" : "Panggil ulang"}</Button>
+                          <Button variant="primary" size="lg" icon="play" loading={actionLoading === "start"} disabled={isPaused || actionLoading !== null} onClick={() => void runAction("start", active.id)} className="rounded-full">Mulai layanan</Button>
                         </div>
                         <button
                           type="button"
-                          disabled={actionLoading !== null}
+                          disabled={isPaused || actionLoading !== null}
                           onClick={() => { setSkipReason(""); setSkipReasonError(null); setSkipOpen(true); }}
                           className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-full py-2 text-sm font-medium text-red-600 transition hover:bg-red-50 disabled:opacity-50"
                         >
@@ -483,14 +485,14 @@ function CounterPanel({ session, onLogout }: { session: User; onLogout: () => vo
                       </>
                     ) : isPriceInquiry ? (
                       <div className="grid gap-2.5 sm:grid-cols-2">
-                        <Button variant="outline" size="lg" icon="refresh" loading={crmChecking} disabled={actionLoading !== null} onClick={() => void checkCrmStatus(active.id, true)} className="w-full rounded-full">Cek status CS/XRF</Button>
+                        <Button variant="outline" size="lg" icon="refresh" loading={crmChecking} disabled={isPaused || actionLoading !== null} onClick={() => void checkCrmStatus(active.id, true)} className="w-full rounded-full">Cek status CS/XRF</Button>
                         <Button
                           type="button"
                           variant="primary"
                           size="lg"
                           icon="circleCheck"
                           loading={actionLoading === "finish"}
-                          disabled={actionLoading !== null}
+                          disabled={isPaused || actionLoading !== null}
                           onClick={() => void runAction("finish", active.id, { transaction_outcome: "no_transaction" })}
                           className="w-full rounded-full"
                         >
@@ -499,14 +501,14 @@ function CounterPanel({ session, onLogout }: { session: User; onLogout: () => vo
                       </div>
                     ) : (
                       <div className="grid gap-2.5">
-                        <Button variant="primary" size="lg" icon="refresh" loading={crmChecking} disabled={actionLoading !== null} onClick={() => void checkCrmStatus(active.id, true)} className="w-full rounded-full">Cek status CS/XRF</Button>
+                        <Button variant="primary" size="lg" icon="refresh" loading={crmChecking} disabled={isPaused || actionLoading !== null} onClick={() => void checkCrmStatus(active.id, true)} className="w-full rounded-full">Cek status CS/XRF</Button>
                       </div>
                     )}
                     {activeStatus === "serving" ? (
                       <>
                         <button
                           type="button"
-                          disabled={actionLoading !== null}
+                          disabled={isPaused || actionLoading !== null}
                           onClick={() => {
                             setCancelReason("");
                             setCancelReasonError(null);
@@ -546,7 +548,7 @@ function CounterPanel({ session, onLogout }: { session: User; onLogout: () => vo
                     size="lg"
                     icon="megaphone"
                     loading={actionLoading === "call-next"}
-                    disabled={dashboard.waiting.length === 0 || actionLoading !== null}
+                    disabled={isPaused || dashboard.waiting.length === 0 || actionLoading !== null}
                     onClick={() => void runAction("call-next")}
                     className="mt-6 min-w-64 rounded-full"
                   >
