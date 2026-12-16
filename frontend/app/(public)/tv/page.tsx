@@ -219,17 +219,23 @@ function TvContent({ branchCode }: { branchCode: string }) {
     const text = `Nomor antrean ${spokenCode}, layanan ${nextCall.service_name}, silakan menuju ${nextCall.counter_name}.`;
     setAnnouncement(text);
 
+    // Preload TTS audio immediately in parallel with the 350ms chime
+    const audio = new Audio(api.displayTtsUrl(text));
+    audio.preload = "auto";
+    audio.load();
+    callAudioRef.current = audio;
+
     if (speakTimer.current) window.clearTimeout(speakTimer.current);
     speakTimer.current = window.setTimeout(() => {
       if (mutedRef.current) {
+        audio.pause();
+        audio.src = "";
+        if (callAudioRef.current === audio) callAudioRef.current = null;
         speechQueueRef.current = [];
         isSpeakingRef.current = false;
         setIsSpeaking(false);
         return;
       }
-      const audio = new Audio(api.displayTtsUrl(text));
-      audio.preload = "auto";
-      callAudioRef.current = audio;
       let finished = false;
       const finishCurrent = () => {
         if (finished) return;

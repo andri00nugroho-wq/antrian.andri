@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import Counter, Job, JobStatus
 from ..state_machine import utcnow
+from .realtime import hub
 
 JOB_STREAM = "antrian:jobs"
 JOB_GROUP = "antrian-workers"
@@ -108,7 +109,10 @@ async def enqueue_realtime_event(
     data: dict[str, Any],
     *,
     branch_id: uuid.UUID,
-) -> Job:
+) -> Job | None:
+    if hub.redis is not None:
+        db.info.setdefault("_realtime_events", []).append((channel, event, data))
+        return None
     return await enqueue_job(
         db,
         "realtime.publish",
