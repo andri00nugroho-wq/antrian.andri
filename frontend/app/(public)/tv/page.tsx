@@ -61,7 +61,7 @@ function TvContent({ branchCode }: { branchCode: string }) {
 
   const setResolvedVideoSafe = useCallback((next: { sourceUrl: string; blobUrl: string } | null) => {
     const prevBlob = resolvedBlobUrlRef.current;
-    if (prevBlob && prevBlob !== next?.blobUrl) {
+    if (prevBlob && prevBlob !== next?.blobUrl && prevBlob.startsWith("blob:")) {
       URL.revokeObjectURL(prevBlob);
     }
     resolvedBlobUrlRef.current = next?.blobUrl ?? null;
@@ -70,7 +70,7 @@ function TvContent({ branchCode }: { branchCode: string }) {
 
   useEffect(() => {
     return () => {
-      if (resolvedBlobUrlRef.current) {
+      if (resolvedBlobUrlRef.current?.startsWith("blob:")) {
         URL.revokeObjectURL(resolvedBlobUrlRef.current);
         resolvedBlobUrlRef.current = null;
       }
@@ -403,10 +403,11 @@ function TvContent({ branchCode }: { branchCode: string }) {
           setVideoTurnStatus("playing");
         } catch {
           if (!active) return;
-          if (!hasFallbackOldVideo) {
-            setFailedVideoUrl(videoUrl);
-          }
-          timer = window.setTimeout(() => void requestTurn(), 30_000);
+          // Fallback to direct <video src> (works across S3 307 redirects without requiring CORS on S3)
+          setFailedVideoUrl(null);
+          setResolvedVideoSafe({ sourceUrl: videoUrl, blobUrl: mediaUrl(videoUrl) });
+          setVideoTurnGranted(true);
+          setVideoTurnStatus("playing");
         } finally {
           downloadController = null;
           await releaseSlot();
