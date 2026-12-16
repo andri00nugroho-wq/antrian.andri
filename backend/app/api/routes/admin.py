@@ -374,7 +374,10 @@ async def list_branch_staff_directory(
     term = (search or "").strip().lower()
     matched = []
     for row in rows:
-        if not branch_label_matches(scope.branch.name, row.branch_label):
+        if not (
+            branch_label_matches(scope.branch.name, row.branch_label)
+            or branch_label_matches(scope.branch.code, row.branch_label)
+        ):
             continue
         if term and not any(
             term in (val or "").lower()

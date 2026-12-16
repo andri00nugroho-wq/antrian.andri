@@ -399,22 +399,21 @@ function CounterPanel({ session, onLogout }: { session: User; onLogout: () => vo
             >
               Segarkan
             </Button>
-            {dashboard ? (
-              <Button
-                variant={dashboard.paused ? "primary" : "outline"}
-                size="md"
-                loading={actionLoading === "pause"}
-                onClick={() => void togglePause()}
-                className={cx(
-                  "rounded-full",
-                  dashboard.paused
-                    ? "bg-amber-600 text-white hover:bg-amber-700"
-                    : "border-amber-300 text-amber-800 hover:bg-amber-50",
-                )}
-              >
-                {dashboard.paused ? "Lanjutkan" : "Jeda"}
-              </Button>
-            ) : null}
+            <Button
+              variant={dashboard?.paused ? "primary" : "outline"}
+              size="md"
+              disabled={!dashboard || actionLoading !== null}
+              loading={actionLoading === "pause"}
+              onClick={() => void togglePause()}
+              className={cx(
+                "rounded-full",
+                dashboard?.paused
+                  ? "bg-amber-600 text-white hover:bg-amber-700"
+                  : "border-amber-300 text-amber-800 hover:bg-amber-50",
+              )}
+            >
+              {dashboard?.paused ? "Lanjutkan" : "Jeda"}
+            </Button>
           </div>
         </div>
         {actionMessage ? <Alert tone="success" className="mb-4" title="Berhasil">{actionMessage}</Alert> : null}{actionError ? <Alert tone="danger" className="mb-4">{actionError}</Alert> : null}
