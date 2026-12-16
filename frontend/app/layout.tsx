@@ -23,9 +23,9 @@ export const metadata: Metadata = {
   description: "Layanan antrian Raja Emas Indonesia untuk kiosk, booking, counter, dan TV.",
   applicationName: "Antrian REI",
   icons: {
-    icon: "/logo-rei-2.webp",
-    shortcut: "/logo-rei-2.webp",
-    apple: "/logo-rei-2.webp",
+    icon: "/logo-rei-2.webp?v=985a0628",
+    shortcut: "/logo-rei-2.webp?v=985a0628",
+    apple: "/logo-rei-2.webp?v=985a0628",
   },
   robots: { index: false, follow: false },
 };

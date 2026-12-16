@@ -155,7 +155,7 @@ interface IconProps {
 export function GoldBarIcon({ className }: { className?: string }) {
   return (
     <img
-      src="/emas-rei.webp"
+      src="/emas-rei.webp?v=24f8d70b"
       alt=""
       aria-hidden="true"
       className={className ? `shrink-0 rounded object-contain ${className}` : "h-5 w-5 shrink-0 rounded object-contain"}

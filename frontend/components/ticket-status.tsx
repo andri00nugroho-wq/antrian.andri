@@ -170,7 +170,7 @@ export default function TicketStatus({ token }: { token: string }) {
           <div className="flex items-center gap-2.5">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="/logo-rei-2.webp"
+              src="/logo-rei-2.webp?v=985a0628"
               alt="Logo Raja Emas Indonesia"
               className="h-9 w-9 shrink-0 object-contain"
             />

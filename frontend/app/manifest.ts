@@ -11,7 +11,7 @@ export default function manifest(): MetadataRoute.Manifest {
     theme_color: "#371f76",
     icons: [
       {
-        src: "/logo-rei-2.webp",
+        src: "/logo-rei-2.webp?v=985a0628",
         sizes: "512x512",
         type: "image/webp",
       },

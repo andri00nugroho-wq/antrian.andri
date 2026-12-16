@@ -291,7 +291,7 @@ function CounterPanel({ session, onLogout }: { session: User; onLogout: () => vo
       <header className="relative z-10 border-b border-purple-100/70 bg-white/90 backdrop-blur-xl">
         <div className="mx-auto flex min-h-[72px] max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
-            <Image src="/logo-rei-2.webp" alt="Logo Raja Emas Indonesia" width={40} height={40} className="h-10 w-10 shrink-0 object-contain" priority />
+            <Image src="/logo-rei-2.webp?v=985a0628" alt="Logo Raja Emas Indonesia" width={40} height={40} className="h-10 w-10 shrink-0 object-contain" priority />
             <span className="font-sans text-sm font-bold uppercase tracking-normal text-[#8f670c] sm:text-base">Raja Emas Indonesia</span>
           </div>
           <div className="flex items-center gap-3 sm:gap-4">

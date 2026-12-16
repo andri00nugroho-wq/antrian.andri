@@ -17,20 +17,20 @@ const navigation: Array<{ href: string; label: string; icon: IconName }> = [
 export function BrandMark({ className, priority = false }: { className?: string; priority?: boolean }) {
   return (
     <span className={cx("relative flex shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#0f052c]/65 backdrop-blur-sm", className)}>
-      <Image src="/logo-rei-2.webp" alt="Logo Raja Emas Indonesia" fill sizes="44px" className="object-contain p-1" priority={priority} />
+      <Image src="/logo-rei-2.webp?v=985a0628" alt="Logo Raja Emas Indonesia" fill sizes="44px" className="object-contain p-1" priority={priority} />
     </span>
   );
 }
 
 export function BrandLogo({ className }: { className?: string }) {
-  return <Image src="/logo-rei.webp" alt="Raja Emas Indonesia" width={240} height={51} sizes="240px" className={cx("h-auto w-full max-w-60", className)} />;
+  return <Image src="/logo-rei.webp?v=bf94d81e" alt="Raja Emas Indonesia" width={240} height={51} sizes="240px" className={cx("h-auto w-full max-w-60", className)} />;
 }
 
 export function DisplayBrand() {
   return (
     <div className="inline-flex min-w-0 items-center gap-2.5">
       <Image
-        src="/logo-rei-2.webp"
+        src="/logo-rei-2.webp?v=985a0628"
         alt=""
         width={48}
         height={48}

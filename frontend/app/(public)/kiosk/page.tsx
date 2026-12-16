@@ -359,7 +359,7 @@ function KioskContent({ branchCode }: { branchCode: string }) {
               />
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src="/kiosk-emas.webp"
+                src="/kiosk-emas.webp?v=8b00211f"
                 alt="Emas Raja Emas Indonesia"
                 className="relative h-52 w-auto rounded-2xl object-contain drop-shadow-[0_16px_32px_rgba(150,110,14,0.28)]"
               />

@@ -145,7 +145,7 @@ select:disabled {
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: url("/logo-rei-2.webp") center / clamp(16rem, 34vw, 30rem) no-repeat;
+  background: url("/logo-rei-2.webp?v=985a0628") center / clamp(16rem, 34vw, 30rem) no-repeat;
   opacity: 0.045;
   pointer-events: none;
 }

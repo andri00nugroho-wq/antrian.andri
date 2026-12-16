@@ -35,6 +35,9 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   compress: true,
+  images: {
+    localPatterns: [{ pathname: "/**" }],
+  },
   env: {
     NEXT_PUBLIC_BUILD_ID: buildId,
   },

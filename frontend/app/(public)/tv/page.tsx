@@ -598,7 +598,7 @@ function TvContent({ branchCode }: { branchCode: string }) {
         <div className="tv-target-header-inner mx-auto flex h-full w-full max-w-[1920px] items-center justify-between gap-2 px-4 sm:px-6 lg:px-10">
           <div className="tv-target-brand inline-flex min-w-0 items-center gap-2.5">
             <Image
-              src="/logo-rei-2.webp"
+              src="/logo-rei-2.webp?v=985a0628"
               alt="Logo Raja Emas Indonesia"
               width={32}
               height={32}
