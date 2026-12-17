@@ -1,14 +1,8 @@
 .env
 .env.*
 !.env.example
-**/.venv/
-**/node_modules/
-**/.next/
-**/dist/
-**/__pycache__/
-**/*.pyc
-**/.pytest_cache/
-**/.ruff_cache/
+/target/
+**/*.rs.bk
 **/*.sqlite
 **/*.sqlite3
 **/*.log

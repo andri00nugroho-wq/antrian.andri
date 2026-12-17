@@ -1,0 +1,41 @@
+[package]
+name = "antrian-rei"
+version = "0.1.0"
+edition = "2024"
+description = "Sistem Antrian REI — Rust Monolith (Axum 0.8 + Tokio + Maud 0.26 + SQLx 0.8)"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws", "macros", "multipart"] }
+maud = "0.26"
+tokio = { version = "1", features = ["full"] }
+include_dir = "0.7"
+mime_guess = "2"
+sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "migrate", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+argon2 = "0.5"
+rand = "0.8"
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+base64 = "0.22"
+tower-http = { version = "0.6", features = ["compression-gzip", "set-header", "trace", "limit", "cors", "fs"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+dotenvy = "0.15"
+thiserror = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "charset", "http2"] }
+chrono-tz = "0.10"
+serde_urlencoded = "0.7"
+url = "2"
+fernet = "0.2"
+sha1 = "0.10"
+tokio-util = { version = "0.7", features = ["rt"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = "z"

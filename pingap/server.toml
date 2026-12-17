@@ -1,3 +1,0 @@
-[servers.web]
-addr = "0.0.0.0:80"
-locations = ["api", "ws", "frontend"]
