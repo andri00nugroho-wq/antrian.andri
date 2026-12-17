@@ -1,6 +1,6 @@
-# Sistem Antrian REI (Kiosk + TV Display + Monitor-CS + CRM IONBIT)
+# Sistem Antrian REI (Kiosk + TV Display + Monitor-CS)
 
-Aplikasi sistem antrian multi-cabang untuk **Raja Emas Indonesia (REI)** dengan **Kiosk Cabang**, **Live Tracking (`/t/[token]`)**, **Penilaian Layanan (`/r/[token]`)**, **TV Display Realtime**, **Dashboard Loket**, **Admin Cabang**, **Superadmin**, serta integrasi **Monitor-CS v1.4**, **CRM IONBIT**, **Direktori Karyawan REI**, dan **WhatsApp**.
+Aplikasi sistem antrian multi-cabang untuk **Raja Emas Indonesia (REI)** dengan **Kiosk Cabang**, **Live Tracking (`/t/[token]`)**, **Penilaian Layanan (`/r/[token]`)**, **TV Display Realtime**, **Dashboard Loket**, **Admin Cabang**, **Superadmin**, serta integrasi **Monitor-CS v1.4**, **Direktori Karyawan REI**, dan **WhatsApp**.
 
 ---
 
@@ -35,7 +35,6 @@ flowchart LR
 
     subgraph External["Layanan Eksternal"]
         MCS["Monitor-CS API v1.4 (Counters, Events, Calls, Staff Verify)"]
-        CRM["CRM IONBIT API v1 (Customers & Customer Services)"]
         REI["REI Branch & Employee API"]
         WA["WhatsApp Gateway (Dial.id WABA / Tiket-Workers) + Shortener"]
     end
@@ -50,7 +49,6 @@ flowchart LR
     WK <--> RD
     BE <-->|"POST /calls, /start, DELETE, /staff/verify & Webhook"| MCS
     WK <-->|"GET /counters (60s) & GET /events (2.5s)"| MCS
-    WK <-->|"Customer Sync (3m) & Staff Sync (30m)"| CRM
     BE & WK -->|"Daftar Cabang & Karyawan"| REI
     WK -->|"Notifikasi & Survei WA"| WA
 ```
@@ -58,7 +56,7 @@ flowchart LR
 ### Penjelasan Alur Utama
 1. **Reverse Proxy (`pingap/`)**: Pingap 0.16.1 menangani routing `/api/*`, `/ws/*`, dan `/`, kompresi (`gzip`/`brotli`/`zstd`), security headers, serta load-balancing `round_robin` ke replika frontend.
 2. **Backend API (`backend/app/main.py`)**: FastAPI async dengan rate limiting berbasis Redis, autentikasi JWT (HS256) + Argon2, `pg_advisory_xact_lock` untuk penomoran tiket harian per cabang/layanan, WebSocket hub realtime, dan sintesis suara TV (`gTTS`).
-3. **Background Worker (`backend/app/worker.py`)**: Memproses job asinkron (Redis Streams dengan fallback PostgreSQL) untuk pengiriman pesan WhatsApp, pengingat antrian mendekat (*2-ahead*), survei kepuasan, penutupan otomatis akhir hari (`day.close`), sinkronisasi Monitor-CS, sinkronisasi `crm_customers`, direktori staf, dan harga LM REI.
+3. **Background Worker (`backend/app/worker.py`)**: Memproses job asinkron (Redis Streams dengan fallback PostgreSQL) untuk pengiriman pesan WhatsApp, pengingat antrian mendekat (*2-ahead*), survei kepuasan, penutupan otomatis akhir hari (`day.close`), sinkronisasi Monitor-CS, direktori staf, dan harga LM REI.
 4. **PostgreSQL 17 & Redis 7**: PostgreSQL menyimpan seluruh data relasional dengan optimasi index `pg_trgm` GIN (pencarian nomor HP/nama cepat di Kiosk & Superadmin), partial index antrian aktif (`waiting`/`called`/`serving`), dan index `BRIN` pada tabel historis/log. Redis dipakai untuk pub/sub WebSocket, cache display TV, idempotensi Kiosk, rate limiter, dan job stream.
 
 ---
@@ -66,7 +64,7 @@ flowchart LR
 ## Tech Stack
 
 - **Backend**: FastAPI (Python 3.12+), SQLAlchemy Async, Alembic, PostgreSQL 17, Redis 7, WebSocket realtime, gTTS (pengumuman suara TV), Argon2 & JWT (PyJWT).
-- **Worker**: Background worker (`python -m app.worker` dari image `antrian-backend:local`) untuk pemrosesan job antrian & WhatsApp, pengingat antrian mendekat, sinkronisasi **Monitor-CS** (`GET /counters` tiap 60 detik & polling `GET /events` tiap 2,5 detik bila aktif), sinkronisasi **Customer CRM IONBIT** (tiap 3 menit), sinkronisasi **Direktori Staf**, serta harga LM REI.
+- **Worker**: Background worker (`python -m app.worker` dari image `antrian-backend:local`) untuk pemrosesan job antrian & WhatsApp, pengingat antrian mendekat, sinkronisasi **Monitor-CS** (`GET /counters` tiap 60 detik & polling `GET /events` tiap 2,5 detik bila aktif), sinkronisasi **Direktori Staf**, serta harga LM REI.
 - **Frontend**: Next.js 16 (App Router, `output: "standalone"`, `compress: true`), React 19, TypeScript, Tailwind CSS 4, Font Awesome, Open Sans + Nunito.
 - **Widgets**: Vite + React (`widgets/`) untuk embed widget ringkasan antrian.
 - **Reverse Proxy**: Pingap `0.16.1` (`pingap/*.toml`, compression & security headers).
@@ -79,21 +77,21 @@ flowchart LR
 | Route | Akses | Fungsi |
 |---|---|---|
 | `/` | Publik / Login | Portal login terpadu: tab **Username & PIN** (Monitor-CS) dan tab **Superadmin (Email)** |
-| `/kiosk` | **Wajib Login** (terkunci cabang) | Kiosk pengambilan nomor antrian di cabang (`/kiosk?branch={KODE}`), auto-fill HP dari riwayat tiket & `crm_customers`, cetak tiket/QR WA |
+| `/kiosk` | **Wajib Login** (terkunci cabang) | Kiosk pengambilan nomor antrian di cabang (`/kiosk?branch={KODE}`), auto-fill HP dari riwayat tiket, cetak tiket/QR WA |
 | `/tv` | **Wajib Login** (terkunci cabang) | Layar TV ruang tunggu (antrian aktif, audio TTS, video informasi cabang, harga emas per karat & grafik LM REI) |
 | `/loket` | **Wajib Login** (terkunci cabang) | Dashboard petugas loket (panggil, panggil ulang, mulai layanan, lewati, **Jeda/Lanjutkan**, status CS Monitor & XRF) |
 | `/t/[token]` | Publik (domain `TRACKING_HOSTS`) | Live tracking status antrian realtime untuk pelanggan (tetap aktif 5 menit setelah selesai/batal/terlewat) |
 | `/r/[token]` | Publik (domain `TRACKING_HOSTS`) | Halaman penilaian layanan (rating bintang 1–5) setelah selesai |
 | `/antrian/[token]` | Publik (domain `TRACKING_HOSTS`) | Halaman status tiket antrian realtime |
 | `/admin` | **Wajib Login** (Admin Cabang) | Panel admin cabang (`/admin`, `/tiket`, `/layanan`, `/loket`, `/staf`, `/pelanggan`, `/harga`, `/pengaturan`) |
-| `/superadmin` | **Wajib Login** (Superadmin) | Panel superadmin (`/superadmin`, `/harga`, `/cabang`, `/layanan`, `/pengguna`, `/antrian`, `/aktivitas`, `/webhooks`, `/pelanggan`, `/crm-customers`, `/api`, `/pengaturan`) |
+| `/superadmin` | **Wajib Login** (Superadmin) | Panel superadmin (`/superadmin`, `/harga`, `/cabang`, `/layanan`, `/pengguna`, `/antrian`, `/aktivitas`, `/webhooks`, `/pelanggan`, `/api`, `/pengaturan`) |
 
 ---
 
 ## Fitur & Integrasi Utama
 
 1. **Kiosk, Live Tracking & WhatsApp**
-   - Pelanggan mengambil nomor antrian di `/kiosk` dengan No. HP/WhatsApp dan nama; nomor HP pelanggan lama maupun baru otomatis terdeteksi dari riwayat `tickets` lokal maupun database `crm_customers` (dipercepat dengan index `pg_trgm`).
+   - Pelanggan mengambil nomor antrian di `/kiosk` dengan No. HP/WhatsApp dan nama; nomor HP pelanggan lama maupun baru otomatis terdeteksi dari riwayat `tickets` lokal (dipercepat dengan index `pg_trgm`).
    - Mendukung cetak struk thermal, QR WhatsApp cabang, pembatalan mandiri saat menunggu, pengingat antrian mendekat (*2-ahead*), dan penilaian layanan (`/r/[token]`).
    - Domain khusus tracking (`TRACKING_HOSTS`, mis. `livetracking.rajaemas.cloud`) diisolasi di [frontend/proxy.ts](file:///Users/rajaemasindonesia/antrian.rei/frontend/proxy.ts) sehingga hanya melayani rute tracking (`/t/*`, `/r/*`, `/antrian/*`).
    - Link tracking tetap aktif selama **5 menit** setelah antrian selesai/dibatalkan/terlewat sebelum berubah menjadi layar *"Antrian sudah tidak aktif"*.
@@ -105,8 +103,7 @@ flowchart LR
    - **Login Petugas (`POST /staff/verify`)**: Petugas masuk menggunakan **Username & PIN Monitor-CS** tanpa menyimpan PIN di mesin antrian; akun cabang (`@monitor-cs.local`) otomatis dibuat/disinkronkan saat login berhasil.
    - **Auto-call & Jeda**: `service.started` mengubah tiket `CALLED` → `SERVING` dan menutup tiket `SERVING` lama jika `service.id` berbeda; `service.finished` memanggil nomor berikutnya jika `call_next: true` dan loket tidak sedang **Jeda** (atau menandai counter siap bila antrian sedang kosong).
 
-3. **Integrasi CRM IONBIT (`/api/v1`) & Direktori Staf**
-   - **Customer CRM**: sinkronisasi otomatis ke tabel `crm_customers` (backfill bertahap dari ID terbaru + incremental sync tiap **3 menit** tanpa duplikat), ditampilkan read-only di `/superadmin/crm-customers`.
+3. **Direktori Staf & Daftar Cabang**
    - **Direktori Staf & Tampilan Panel**:
      - Panel **Admin Cabang** (`/admin/staf`) menampilkan daftar karyawan & staf per cabang **tanpa menampilkan Username**.
      - Panel **Superadmin** (`/superadmin/pengguna`) menampilkan akun **Superadmin** serta akun cabang dari **Monitoring CS** (`@monitor-cs.local`) beserta kolom **Username**.
@@ -116,7 +113,7 @@ flowchart LR
    - **Isolasi cabang**: `/kiosk`, `/tv`, dan `/loket` wajib login dan terkunci ke cabang akun masing-masing (`403 Forbidden` jika mencoba mengubah `?branch=` ke cabang lain, kecuali `superadmin`).
    - **Proteksi brute-force login**: menampilkan sisa percobaan sebelum jeda (`5 menit` pada gagal ke-5, `10 menit` pada gagal ke-8) dan blokir permanen pada gagal ke-9 hingga dibuka oleh Superadmin.
    - **Rate limiting & Security Headers**: CSP `'nonce-...'` dinamis tanpa `unsafe-inline`, `default-src 'none'` di API JSON, HSTS, COOP/CORP, HTTP/3, serta kontrol kuota harian External API.
-   - **Optimasi PostgreSQL**: migrasi `k50a9b3c7d64` menambahkan index `pg_trgm` GIN pada `crm_customers` & `tickets`, partial index `ix_tickets_active_queue`, dan index `BRIN` pada `tickets`, `activity_logs`, serta `wa_messages`.
+   - **Optimasi PostgreSQL**: migrasi `k50a9b3c7d64` menambahkan index `pg_trgm` GIN pada `tickets`, partial index `ix_tickets_active_queue`, dan index `BRIN` pada `tickets`, `activity_logs`, serta `wa_messages`.
 
 ---
 
@@ -137,7 +134,7 @@ flowchart LR
 
 ## Menjalankan Aplikasi (Docker Compose)
 
-1. Siapkan file `.env` di root proyek dan isi variabel wajib (`POSTGRES_PASSWORD`, `SECRET_KEY`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `SITE_ADDRESS`, `PUBLIC_BASE_URL`, `MONITOR_CS_*`, `IONBIT_API_*` / `CRM_API_*`, `REI_BRANCH_API_*`, serta `DIAL_*` jika menggunakan WhatsApp).
+1. Siapkan file `.env` di root proyek dan isi variabel wajib (`POSTGRES_PASSWORD`, `SECRET_KEY`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `SITE_ADDRESS`, `PUBLIC_BASE_URL`, `MONITOR_CS_*`, `REI_BRANCH_API_*`, serta `DIAL_*` jika menggunakan WhatsApp).
 
    > Video TV MP4/WebM dioptimalkan di background oleh layanan `media-worker` (dibatasi 0,5 CPU dan 256 MB RAM, maksimal 1080p). File asli tetap disimpan sebagai cadangan. Storage S3 opsional; isi variabel `S3_*` di `.env` agar file video disajikan langsung dari object storage.
 
