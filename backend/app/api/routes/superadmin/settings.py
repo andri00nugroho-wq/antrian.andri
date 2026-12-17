@@ -1,7 +1,6 @@
 from urllib.parse import urlsplit
 
 from ....services.video import is_youtube_host, normalize_youtube_url
-from ..media import ingest_external_media_url
 from .common import *
 
 
@@ -320,13 +319,6 @@ async def update_superadmin_tv_video(
             )
     else:
         clean_url = await _validate_superadmin_video_url(payload.url, db)
-        if clean_url.startswith("https://") and not is_youtube_host(clean_url):
-            clean_url = await ingest_external_media_url(
-                clean_url,
-                actor=actor,
-                branch_id=branch_id,
-                db=db,
-            )
         clean_title = payload.title.strip()
         if len(clean_title) > 120:
             raise HTTPException(
