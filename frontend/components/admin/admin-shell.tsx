@@ -24,13 +24,10 @@ export type StaffRole = "admin" | "staff";
 
 export const ADMIN_NAVIGATION: Array<{ href: string; label: string; icon: IconName }> = [
   { href: "/admin", label: "Ringkasan", icon: "chart" },
-  { href: "/admin/harga", label: "Harga Emas", icon: "goldBar" },
   { href: "/admin/tiket", label: "Tiket", icon: "ticket" },
   { href: "/admin/pelanggan", label: "Pelanggan", icon: "users" },
-  { href: "/admin/layanan", label: "Layanan", icon: "route" },
-  { href: "/admin/loket", label: "Counter", icon: "desktop" },
+  { href: "/admin/harga", label: "Harga Emas", icon: "goldBar" },
   { href: "/admin/staf", label: "Staf", icon: "users" },
-  { href: "/admin/pengaturan", label: "Pengaturan", icon: "gauge" },
 ];
 
 export const TICKET_STATUSES: Array<{ value: TicketStatus; label: string }> = [

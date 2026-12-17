@@ -121,7 +121,7 @@ export function StaffSection({ currentUser }: { currentUser: User }) {
 
   return (
     <div>
-      <PageHeader eyebrow="Akses pengguna" title="Staf" description="Kelola kata sandi, status aktif, dan penugasan counter staf cabang." actions={<><RefreshButton loading={resource.refreshing} onClick={() => void resource.reload(true)} />{isSuperadmin ? <Button type="button" icon="plus" onClick={() => { setEditing(null); setFormOpen(true); }}>Tambah staf</Button> : null}</>} />
+      <PageHeader eyebrow="Akses pengguna" title="Staf" description={isSuperadmin ? "Kelola kata sandi, status aktif, dan penugasan counter staf cabang." : "Daftar staf Monitoring CS dan direktori karyawan cabang (sinkron otomatis dari pusat)."} actions={<><RefreshButton loading={resource.refreshing} onClick={() => void resource.reload(true)} />{isSuperadmin ? <Button type="button" icon="plus" onClick={() => { setEditing(null); setFormOpen(true); }}>Tambah staf</Button> : null}</>} />
       {notice ? <NoticeAlert notice={notice} onDismiss={() => setNotice(null)} /> : null}
       {counters.error ? <Alert tone="danger" className="mb-4">Daftar counter belum dapat dimuat. Penugasan counter pada formulir mungkin kosong.</Alert> : null}
       <Card className="overflow-hidden">
@@ -133,7 +133,7 @@ export function StaffSection({ currentUser }: { currentUser: User }) {
                 <div className="hidden overflow-x-auto lg:block">
                   <table className="w-full min-w-[900px] border-collapse">
                     <caption className="sr-only">Daftar akun staf</caption>
-                    <thead className="bg-slate-50"><tr>{["Nama", "Peran", "Counter", "Status", "Aksi"].map((label) => <th key={label} scope="col" className={TABLE_HEAD}>{label}</th>)}</tr></thead>
+                    <thead className="bg-slate-50"><tr>{(isSuperadmin ? ["Nama", "Peran", "Counter", "Status", "Aksi"] : ["Nama", "Peran", "Counter", "Status"]).map((label) => <th key={label} scope="col" className={TABLE_HEAD}>{label}</th>)}</tr></thead>
                     <tbody className="divide-y divide-line">{visibleStaff.map((staff) => {
                       const locked = lockedForDelete(staff);
                       return (
@@ -142,7 +142,7 @@ export function StaffSection({ currentUser }: { currentUser: User }) {
                           <td className={TABLE_CELL}><Badge tone={staff.role === "admin" ? "gold" : "info"}><Icon name={staff.role === "admin" ? "userShield" : "user"} />{staff.role === "admin" ? "Administrator" : "Staf"}</Badge></td>
                           <td className={TABLE_CELL}>{(counters.data ?? []).find((counter) => sameId(counter.id, staff.counter_id ?? ""))?.name ?? "Tidak ditugaskan"}</td>
                           <td className={TABLE_CELL}><ActiveBadge active={staff.active} /></td>
-                          <td className={TABLE_CELL}><div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap"><Button type="button" variant={staff.active ? "outline" : "primary"} size="sm" loading={togglingId === String(staff.id)} disabled={(sameId(staff.id, currentUser.id) || (staff.role === "admin" && staff.active && activeAdmins <= 1)) && staff.active} onClick={() => void toggleActive(staff)}>{staff.active ? "Nonaktifkan" : "Aktifkan"}</Button><Button type="button" variant="outline" size="sm" icon="edit" onClick={() => { setEditing(staff); setFormOpen(true); }}>Ubah</Button>{isSuperadmin ? <Button type="button" variant="ghost" size="sm" icon="trash" disabled={locked} title={deleteReason(staff)} onClick={() => setDeleting(staff)} className="text-red-600 hover:bg-red-50">Hapus</Button> : null}</div>{isSuperadmin && locked ? <p className="mt-1 max-w-56 text-[11px] text-muted">{deleteReason(staff)}</p> : null}</td>
+                          {isSuperadmin ? <td className={TABLE_CELL}><div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap"><Button type="button" variant={staff.active ? "outline" : "primary"} size="sm" loading={togglingId === String(staff.id)} disabled={(sameId(staff.id, currentUser.id) || (staff.role === "admin" && staff.active && activeAdmins <= 1)) && staff.active} onClick={() => void toggleActive(staff)}>{staff.active ? "Nonaktifkan" : "Aktifkan"}</Button><Button type="button" variant="outline" size="sm" icon="edit" onClick={() => { setEditing(staff); setFormOpen(true); }}>Ubah</Button><Button type="button" variant="ghost" size="sm" icon="trash" disabled={locked} title={deleteReason(staff)} onClick={() => setDeleting(staff)} className="text-red-600 hover:bg-red-50">Hapus</Button></div>{locked ? <p className="mt-1 max-w-56 text-[11px] text-muted">{deleteReason(staff)}</p> : null}</td> : null}
                         </tr>
                       );
                     })}</tbody>
@@ -154,8 +154,12 @@ export function StaffSection({ currentUser }: { currentUser: User }) {
                     <article key={staff.id} className="space-y-4 p-5">
                       <div className="flex items-start justify-between gap-3"><div><h3 className="font-black">{staff.name}</h3></div><ActiveBadge active={staff.active} /></div>
                       <div className="flex flex-wrap gap-2"><Badge tone={staff.role === "admin" ? "gold" : "info"}>{staff.role === "admin" ? "Administrator" : "Staf"}</Badge><Badge>{(counters.data ?? []).find((counter) => sameId(counter.id, staff.counter_id ?? ""))?.name ?? "Tanpa counter"}</Badge></div>
-                      <div className={cx("grid gap-2", isSuperadmin ? "grid-cols-3" : "grid-cols-2")}><Button type="button" variant={staff.active ? "outline" : "primary"} size="sm" loading={togglingId === String(staff.id)} disabled={(sameId(staff.id, currentUser.id) || (staff.role === "admin" && staff.active && activeAdmins <= 1)) && staff.active} onClick={() => void toggleActive(staff)}>{staff.active ? "Nonaktifkan" : "Aktifkan"}</Button><Button type="button" variant="outline" size="sm" icon="edit" onClick={() => { setEditing(staff); setFormOpen(true); }}>Ubah</Button>{isSuperadmin ? <Button type="button" variant="ghost" size="sm" icon="trash" disabled={locked} onClick={() => setDeleting(staff)} className="text-red-600 hover:bg-red-50">Hapus</Button> : null}</div>
-                      {isSuperadmin && locked ? <p className="text-xs text-muted">{deleteReason(staff)}</p> : null}
+                      {isSuperadmin ? (
+                        <>
+                          <div className="grid grid-cols-3 gap-2"><Button type="button" variant={staff.active ? "outline" : "primary"} size="sm" loading={togglingId === String(staff.id)} disabled={(sameId(staff.id, currentUser.id) || (staff.role === "admin" && staff.active && activeAdmins <= 1)) && staff.active} onClick={() => void toggleActive(staff)}>{staff.active ? "Nonaktifkan" : "Aktifkan"}</Button><Button type="button" variant="outline" size="sm" icon="edit" onClick={() => { setEditing(staff); setFormOpen(true); }}>Ubah</Button><Button type="button" variant="ghost" size="sm" icon="trash" disabled={locked} onClick={() => setDeleting(staff)} className="text-red-600 hover:bg-red-50">Hapus</Button></div>
+                          {locked ? <p className="text-xs text-muted">{deleteReason(staff)}</p> : null}
+                        </>
+                      ) : null}
                     </article>
                   );
                 })}</div>
