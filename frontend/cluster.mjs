@@ -183,12 +183,16 @@ function installHotRouteFastPath() {
     }
     const body = result.body;
     const gzip = body.length >= 1024 ? zlib.gzipSync(body, { level: 9 }) : null;
+    const brotli = body.length >= 1024
+      ? zlib.brotliCompressSync(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } })
+      : null;
     const now = Date.now();
     return {
       status: result.status,
       headers,
       body,
       gzip,
+      brotli,
       etag: typeof headers.etag === "string" ? headers.etag : null,
       freshUntil: now + route.ttlMs,
       staleUntil: now + route.staleMs,
@@ -223,16 +227,23 @@ function installHotRouteFastPath() {
       return;
     }
     let payload = entry.body;
-    if (entry.gzip) {
+    const acceptedEncodings = String(req.headers["accept-encoding"] || "")
+      .split(",")
+      .map((encoding) => encoding.trim().toLowerCase());
+    const acceptsEncoding = (name) => {
+      const match = acceptedEncodings.find((encoding) => encoding.split(";")[0].trim() === name);
+      if (!match) return false;
+      const quality = match.split(";").map((part) => part.trim()).find((part) => /^q=/i.test(part));
+      return !quality || Number(quality.slice(2)) > 0;
+    };
+    if (entry.brotli && acceptsEncoding("br")) {
+      payload = entry.brotli;
+      headers["content-encoding"] = "br";
       headers.vary = "Accept-Encoding";
-      const gzipEncoding = String(req.headers["accept-encoding"] || "")
-        .split(",")
-        .find((encoding) => encoding.trim().split(";")[0].trim().toLowerCase() === "gzip");
-      const gzipQuality = gzipEncoding?.split(";").slice(1).map((part) => part.trim()).find((part) => /^q=/i.test(part));
-      if (gzipEncoding && (!gzipQuality || Number(gzipQuality.slice(2)) > 0)) {
-        payload = entry.gzip;
-        headers["content-encoding"] = "gzip";
-      }
+    } else if (entry.gzip && acceptsEncoding("gzip")) {
+      payload = entry.gzip;
+      headers["content-encoding"] = "gzip";
+      headers.vary = "Accept-Encoding";
     }
     headers["content-length"] = String(payload.length);
     res.writeHead(entry.status, headers);
@@ -244,9 +255,7 @@ function installHotRouteFastPath() {
       const route = eligibleRoute(req);
       if (!route) return listener.call(this, req, res);
       const path = req.url;
-      const host = String(req.headers.host || "").toLowerCase();
-      const forwardedHost = String(req.headers["x-forwarded-host"] || "").toLowerCase();
-      const cacheKey = `${host}\u0000${forwardedHost}\u0000${path}`;
+      const cacheKey = path;
       const entry = cache.get(cacheKey);
       const now = Date.now();
       if (entry && now < entry.freshUntil) {
